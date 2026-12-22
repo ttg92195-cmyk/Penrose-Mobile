@@ -1,15 +1,30 @@
-# Acquires a Unity Personal license (.ulf) for use as the UNITY_LICENSE secret.
+# Acquires a Unity Personal license activation file (.alf) as an artifact.
 #
-# GameCI's old activation-file actions are no longer supported, so this
-# workflow generates the .alf manually by running the Unity editor in the
-# official unityci docker image, then converts it to .ulf with the
-# unity-license-activate CLI (email + password secrets).
+# Why this exists: GameCI cannot activate a Personal (free) license with
+# email + password alone - only with a UNITY_LICENSE secret (the .ulf file
+# content) or a Pro serial.
 #
-# Unity's license server sometimes rate-limits GitHub runner IPs (HTTP 429),
-# so the conversion step retries up to 5 times.
+# How it works:
+#   1. This workflow runs the Unity editor inside the official unityci
+#      docker image to generate Unity_v6000.x.alf (manual activation file).
+#   2. You download the .alf artifact from the run.
+#   3. You upload the .alf at https://license.unity3d.com/manual (log in with
+#      your Unity account, choose the free Personal license), download the
+#      returned Unity_lic.ulf, open it with Notepad, select all, copy.
+#   4. Paste it into repository secret UNITY_LICENSE:
+#      GitHub -> Settings -> Secrets and variables -> Actions ->
+#      New repository secret -> Name: UNITY_LICENSE.
+#   5. Run the "Build Android APK" workflow.
 #
-# After this workflow succeeds: the .ulf artifact content goes into the
-# UNITY_LICENSE repository secret.
+# NOTE: the automatic .alf -> .ulf conversion (unity-license-activate CLI,
+# which scripted Unity's website with a headless browser) no longer works -
+# Unity changed their login page, so every attempt timed out waiting for the
+# password field. The manual upload above is the only reliable path.
+#
+# SIMPLER ALTERNATIVE: if Unity Editor is installed and activated on your PC,
+# the license file already exists there - C:\ProgramData\Unity\Unity_lic.ulf.
+# Open it with Notepad, select all, copy, and paste it into the UNITY_LICENSE
+# secret directly. No workflow needed.
 
 name: Acquire license file
 
@@ -18,7 +33,7 @@ on:
 
 jobs:
   activation:
-    name: Acquire .ulf file (Unity 6000.4.8f1)
+    name: Generate .alf activation file
     runs-on: ubuntu-latest
     steps:
       - name: Checkout repository
@@ -49,46 +64,31 @@ jobs:
           echo "ALF file: $ALF_FILE"
           echo "ALF_FILE=$ALF_FILE" >> "$GITHUB_ENV"
 
-      - name: Set up Node.js
-        uses: actions/setup-node@v4
-        with:
-          node-version: 22
-
-      - name: Install unity-license-activate
-        run: npm install --global unity-license-activate
-
-      - name: Convert .alf to .ulf (retries on Unity rate limit)
-        env:
-          UNITY_EMAIL: ${{ secrets.UNITY_EMAIL }}
-          UNITY_PASSWORD: ${{ secrets.UNITY_PASSWORD }}
-          ALF_FILE: ${{ env.ALF_FILE }}
-        run: |
-          echo "ALF: $ALF_FILE"
-
-          OK=""
-          for i in 1 2 3 4 5; do
-            echo "--- Attempt $i ---"
-            if unity-license-activate "$UNITY_EMAIL" "$UNITY_PASSWORD" "$ALF_FILE"; then
-              OK="yes"
-              break
-            fi
-            echo "Attempt $i failed (Unity license server may rate-limit runner IPs). Waiting 60s..."
-            sleep 60
-          done
-
-          if [ -z "$OK" ]; then
-            echo "##[error]All 5 attempts failed."
-            echo "##[error]Fallback: open C:\\ProgramData\\Unity\\Unity_lic.ulf on your PC,"
-            echo "##[error]copy its content into a UNITY_LICENSE repository secret."
-            exit 1
-          fi
-
-          echo "--- Produced files ---"
-          ls -la *.ulf 2>/dev/null
-
-      - name: Upload .ulf artifact
+      - name: Upload .alf artifact
         uses: actions/upload-artifact@v4
         with:
-          name: unity-license
-          path: "**/*.ulf"
+          name: unity-activation-file
+          path: Unity_v*.alf
           if-no-files-found: error
+          retention-days: 30
+
+      - name: Next steps (manual, one time)
+        run: |
+          echo "=============================================================="
+          echo " The .alf file is ready - download it from this run's Artifacts"
+          echo " section (unity-activation-file)."
+          echo ""
+          echo " Then, one time only:"
+          echo "   1. Go to https://license.unity3d.com/manual"
+          echo "   2. Log in with your Unity account (the one in UNITY_EMAIL)."
+          echo "   3. Upload the .alf file, answer the questions, choose the"
+          echo "      free Personal license."
+          echo "   4. Download Unity_lic.ulf."
+          echo "   5. Open it with Notepad, select all, copy."
+          echo "   6. GitHub -> Settings -> Secrets and variables -> Actions ->"
+          echo "      New repository secret -> Name: UNITY_LICENSE, paste."
+          echo "   7. Run the 'Build Android APK' workflow."
+          echo ""
+          echo " EASIER: if Unity Editor is installed on your PC, just use"
+          echo " C:\\ProgramData\\Unity\\Unity_lic.ulf directly (step 5-6 above)."
+          echo "=============================================================="
