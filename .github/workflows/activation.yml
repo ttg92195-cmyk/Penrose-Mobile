@@ -5,6 +5,9 @@ jobs:
     name: Acquire .ulf file (Unity 6000.4.8f1)
     runs-on: ubuntu-latest
     steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
       - name: Generate .alf file
         uses: game-ci/unity-builder@v4
         with:
@@ -16,7 +19,7 @@ jobs:
       - name: Set up Node.js
         uses: actions/setup-node@v4
         with:
-          node-version: 20
+          node-version: 22
 
       - name: Install unity-license-activate
         run: npm install --global unity-license-activate
@@ -24,10 +27,12 @@ jobs:
       - name: Activate license
         run: |
           ALF_FILE=$(find / -name "Unity_v*.alf" 2>/dev/null | head -n 1)
+          echo "Found ALF: $ALF_FILE"
           unity-license-activate "${{ secrets.UNITY_EMAIL }}" "${{ secrets.UNITY_PASSWORD }}" "$ALF_FILE"
+          ls -la
 
       - name: Upload .ulf artifact
         uses: actions/upload-artifact@v4
         with:
           name: unity-license
-          path: Unity_v*.ulf
+          path: "**/Unity_v*.ulf"
