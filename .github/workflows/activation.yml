@@ -1,16 +1,14 @@
-# Acquires a Unity Personal license (.ulf) that can be used as the
-# UNITY_LICENSE secret for the build workflow.
+# Acquires a Unity Personal license (.ulf) for use as the UNITY_LICENSE secret.
 #
-# Steps:
-#   1. Generate the Unity activation file (.alf) using the correct
-#      game-ci action (unity-builder CANNOT generate this file).
-#   2. Convert .alf -> .ulf with unity-license-activate using the
-#      UNITY_EMAIL / UNITY_PASSWORD secrets. Unity's license server
-#      sometimes rate-limits GitHub runner IPs (HTTP 429), so this
-#      step retries up to 5 times.
-#   3. Upload the .ulf as an artifact (name: unity-license).
+# GameCI's old activation-file actions are no longer supported, so this
+# workflow generates the .alf manually by running the Unity editor in the
+# official unityci docker image, then converts it to .ulf with the
+# unity-license-activate CLI (email + password secrets).
 #
-# After this workflow succeeds, copy the .ulf file content into the
+# Unity's license server sometimes rate-limits GitHub runner IPs (HTTP 429),
+# so the conversion step retries up to 5 times.
+#
+# After this workflow succeeds: the .ulf artifact content goes into the
 # UNITY_LICENSE repository secret.
 
 name: Acquire license file
@@ -26,12 +24,28 @@ jobs:
       - name: Checkout repository
         uses: actions/checkout@v4
 
-      - name: Generate .alf activation file
-        id: activation
-        uses: game-ci/unity-request-activation-file@v2
+      # The deprecated game-ci/unity-request-activation-file action is hard
+      # disabled, so we create the .alf by running Unity itself in docker.
+      # This only runs the license wizard - no project import, ~5 minutes.
+      - name: Generate .alf activation file (Unity in docker)
+        run: |
+          docker run --rm \
+            -v "$PWD":/workspace \
+            -w /workspace \
+            unityci/editor:ubuntu-6000.4.8f1-base-4 \
+            xvfb-run -a unity-editor -createManualActivationFile -logFile /workspace/activation.log
 
-      - name: Show activation file
-        run: echo "ALF file at ${{ steps.activation.outputs.filePath }}"
+          echo "--- activation.log (tail) ---"
+          tail -n 20 activation.log || true
+
+          ALF_FILE=$(find "$PWD" -maxdepth 1 -name "Unity_v*.alf" | head -n 1)
+          if [ -z "$ALF_FILE" ]; then
+            echo "##[error]No Unity_v*.alf was produced"
+            exit 1
+          fi
+
+          echo "ALF file: $ALF_FILE"
+          echo "ALF_FILE=$ALF_FILE" >> "$GITHUB_ENV"
 
       - name: Set up Node.js
         uses: actions/setup-node@v4
@@ -45,8 +59,8 @@ jobs:
         env:
           UNITY_EMAIL: ${{ secrets.UNITY_EMAIL }}
           UNITY_PASSWORD: ${{ secrets.UNITY_PASSWORD }}
+          ALF_FILE: ${{ env.ALF_FILE }}
         run: |
-          ALF_FILE="${{ steps.activation.outputs.filePath }}"
           echo "ALF: $ALF_FILE"
 
           OK=""
@@ -61,9 +75,9 @@ jobs:
           done
 
           if [ -z "$OK" ]; then
-            echo "## All 5 attempts failed."
-            echo "## Fallback: download the .alf artifact, then go to"
-            echo "## https://license.unity3d.com/manual and upload it manually."
+            echo "##[error]All 5 attempts failed."
+            echo "##[error]Fallback: open C:\\ProgramData\\Unity\\Unity_lic.ulf on your PC,"
+            echo "##[error]copy its content into a UNITY_LICENSE repository secret."
             exit 1
           fi
 
