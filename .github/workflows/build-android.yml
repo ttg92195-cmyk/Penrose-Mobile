@@ -2,14 +2,16 @@
 #
 # How to use:
 #   1. Add repository secrets (Settings -> Secrets and variables -> Actions):
-#        UNITY_LICENSE  - contents of your Unity .ulf license file (RECOMMENDED
-#                         for Personal licenses - produced by the
-#                         "Acquire license file" workflow artifact)
-#        UNITY_EMAIL    - your Unity account email (fallback activation)
-#        UNITY_PASSWORD - your Unity account password (fallback activation)
-#        UNITY_SERIAL   - Unity Pro serial only (leave EMPTY for Personal)
-#      For Personal licenses UNITY_LICENSE takes priority; if it is set,
-#      email/password are not used at all.
+#        UNITY_LICENSE  - contents of your Unity Personal .ulf license file.
+#                         REQUIRED for Personal (free) licenses. Get it from
+#                         your own PC: C:\ProgramData\Unity\Unity_lic.ulf
+#                         (open with Notepad, select all, copy, paste here),
+#                         or via the "Acquire license file" workflow artifact
+#                         (.alf -> upload at https://license.unity3d.com/manual).
+#        UNITY_EMAIL / UNITY_PASSWORD - only used with a Pro serial.
+#        UNITY_SERIAL   - Unity Pro serial only (leave EMPTY for Personal).
+#      NOTE: GameCI cannot activate a Personal license with email+password
+#      alone - the UNITY_LICENSE secret is mandatory for Personal licenses.
 #   2. Actions tab -> "Build Android APK" -> Run workflow.
 #   3. Download the APK from the run's Artifacts section.
 #
@@ -33,6 +35,12 @@ jobs:
       # This project is ~7 GB; the runner SSD starts with ~14 GB free.
       # Remove preinstalled toolchains to make room (~25 GB freed).
       # swap-storage stays: IL2CPP linking is memory hungry.
+      #
+      # NOTE: this job must NOT use Docker actions (e.g. game-ci/unity-return-license@v2):
+      # GitHub pre-builds their images at job start, and the docker-images
+      # cleanup below deletes them again, which would break those steps.
+      # unity-activate/unity-builder are Node actions that pull their own
+      # Docker images AFTER this cleanup, so they are unaffected.
       - name: Free disk space
         uses: jlumbroso/free-disk-space@main
         with:
@@ -61,10 +69,38 @@ jobs:
           restore-keys: |
             Library-Android-
 
-      # If UNITY_LICENSE (.ulf content) is set, activation is done straight
-      # from the license file and Unity's license server is never contacted
-      # (avoids the HTTP 429 rate limiting that affects GitHub runner IPs).
-      # Otherwise falls back to email/password personal activation.
+      # Fail fast (before any Docker image is pulled) when the license secret
+      # is missing, with instructions instead of GameCI's cryptic error.
+      - name: Verify Unity license secret
+        run: |
+          if [ -z "$UNITY_LICENSE" ] && [ -z "$UNITY_SERIAL" ]; then
+            echo "##[error]UNITY_LICENSE secret is empty - a Personal license cannot be activated with email+password alone."
+            echo "##[error]Fix: open C:\\ProgramData\\Unity\\Unity_lic.ulf on your PC with Notepad,"
+            echo "##[error]select all, copy, then add it as repository secret UNITY_LICENSE:"
+            echo "##[error]GitHub -> Settings -> Secrets and variables -> Actions -> New repository secret."
+            echo "##[error]Alternative: run the 'Acquire license file' workflow, download the .alf artifact,"
+            echo "##[error]upload it at https://license.unity3d.com/manual and paste the resulting .ulf content."
+            exit 1
+          fi
+          if [ -z "$UNITY_LICENSE" ] && [ -n "$UNITY_SERIAL" ]; then
+            echo "UNITY_SERIAL provided - using serial activation."
+          fi
+          if [ -n "$UNITY_LICENSE" ]; then
+            if echo "$UNITY_LICENSE" | head -c 200 | grep -qi "PUBLIC KEY"; then
+              echo "UNITY_LICENSE looks like a .ulf license file. OK."
+            else
+              echo "##[warning]UNITY_LICENSE is set but does not look like a .ulf file (expected XML with a PUBLIC KEY)."
+              echo "##[warning]Double-check that you pasted the FULL content of Unity_lic.ulf, not an .alf file."
+            fi
+          fi
+        env:
+          UNITY_LICENSE: ${{ secrets.UNITY_LICENSE }}
+          UNITY_SERIAL: ${{ secrets.UNITY_SERIAL }}
+
+      # Personal license: activation straight from the .ulf file content.
+      # Unity's license server is never contacted (avoids HTTP 429 rate
+      # limiting that affects GitHub runner IPs). Unity version does not
+      # matter for license-file activation, so the small default image is used.
       - name: Activate Unity license
         uses: game-ci/unity-activate@v2
         env:
@@ -84,10 +120,6 @@ jobs:
           unityVersion: 6000.4.8f1
           targetPlatform: Android
           androidExportType: androidPackage
-
-      - name: Return Unity license
-        uses: game-ci/unity-return-license@v2
-        if: always()
 
       - name: Upload APK artifact
         uses: actions/upload-artifact@v4
