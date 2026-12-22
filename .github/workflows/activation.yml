@@ -26,14 +26,16 @@ jobs:
 
       # The deprecated game-ci/unity-request-activation-file action is hard
       # disabled, so we create the .alf by running Unity itself in docker.
-      # This only runs the license wizard - no project import, ~5 minutes.
+      # -batchmode is REQUIRED: without it the Unity 6 licensing client opens
+      # a GUI dialog under xvfb and hangs forever.
       - name: Generate .alf activation file (Unity in docker)
+        timeout-minutes: 12
         run: |
           docker run --rm \
             -v "$PWD":/workspace \
             -w /workspace \
             unityci/editor:ubuntu-6000.4.8f1-base-4 \
-            xvfb-run -a unity-editor -createManualActivationFile -logFile /workspace/activation.log
+            unity-editor -batchmode -nographics -createManualActivationFile -logFile /workspace/activation.log; echo "editor exit: $?"
 
           echo "--- activation.log (tail) ---"
           tail -n 20 activation.log || true
