@@ -1,13 +1,15 @@
 # PENROSE - Android APK build via GameCI (https://game.ci)
 #
 # How to use:
-#   1. Add repository secrets (Settings -> Secrets and variable -> Actions):
-#        UNITY_EMAIL    - your Unity account email
-#        UNITY_PASSWORD - your Unity account password
-#        UNITY_SERIAL   - Unity Pro serial (leave EMPTY for Personal license)
-#      Note: if your Unity account uses 2FA, the email/password method fails -
-#      instead put the contents of your .ulf license file into a
-#      UNITY_LICENSE secret and pass it to both activation and build steps.
+#   1. Add repository secrets (Settings -> Secrets and variables -> Actions):
+#        UNITY_LICENSE  - contents of your Unity .ulf license file (RECOMMENDED
+#                         for Personal licenses - produced by the
+#                         "Acquire license file" workflow artifact)
+#        UNITY_EMAIL    - your Unity account email (fallback activation)
+#        UNITY_PASSWORD - your Unity account password (fallback activation)
+#        UNITY_SERIAL   - Unity Pro serial only (leave EMPTY for Personal)
+#      For Personal licenses UNITY_LICENSE takes priority; if it is set,
+#      email/password are not used at all.
 #   2. Actions tab -> "Build Android APK" -> Run workflow.
 #   3. Download the APK from the run's Artifacts section.
 #
@@ -59,9 +61,14 @@ jobs:
           restore-keys: |
             Library-Android-
 
+      # If UNITY_LICENSE (.ulf content) is set, activation is done straight
+      # from the license file and Unity's license server is never contacted
+      # (avoids the HTTP 429 rate limiting that affects GitHub runner IPs).
+      # Otherwise falls back to email/password personal activation.
       - name: Activate Unity license
         uses: game-ci/unity-activate@v2
         env:
+          UNITY_LICENSE: ${{ secrets.UNITY_LICENSE }}
           UNITY_EMAIL: ${{ secrets.UNITY_EMAIL }}
           UNITY_PASSWORD: ${{ secrets.UNITY_PASSWORD }}
           UNITY_SERIAL: ${{ secrets.UNITY_SERIAL }}
@@ -69,6 +76,7 @@ jobs:
       - name: Build Android APK
         uses: game-ci/unity-builder@v4
         env:
+          UNITY_LICENSE: ${{ secrets.UNITY_LICENSE }}
           UNITY_EMAIL: ${{ secrets.UNITY_EMAIL }}
           UNITY_PASSWORD: ${{ secrets.UNITY_PASSWORD }}
           UNITY_SERIAL: ${{ secrets.UNITY_SERIAL }}
