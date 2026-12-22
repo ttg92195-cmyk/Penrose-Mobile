@@ -1,0 +1,90 @@
+# PENROSE - Android APK build via GameCI (https://game.ci)
+#
+# How to use:
+#   1. Add repository secrets (Settings -> Secrets and variable -> Actions):
+#        UNITY_EMAIL    - your Unity account email
+#        UNITY_PASSWORD - your Unity account password
+#        UNITY_SERIAL   - Unity Pro serial (leave EMPTY for Personal license)
+#      Note: if your Unity account uses 2FA, the email/password method fails -
+#      instead put the contents of your .ulf license file into a
+#      UNITY_LICENSE secret and pass it to both activation and build steps.
+#   2. Actions tab -> "Build Android APK" -> Run workflow.
+#   3. Download the APK from the run's Artifacts section.
+#
+# The APK is signed with a debug keystore (fine for sideload testing;
+# a release keystore is required later for Google Play).
+
+name: Build Android APK
+
+on:
+  workflow_dispatch:
+
+concurrency:
+  group: build-android
+  cancel-in-progress: true
+
+jobs:
+  buildAndroid:
+    name: Build Android APK
+    runs-on: ubuntu-latest
+    steps:
+      # This project is ~7 GB; the runner SSD starts with ~14 GB free.
+      # Remove preinstalled toolchains to make room (~25 GB freed).
+      # swap-storage stays: IL2CPP linking is memory hungry.
+      - name: Free disk space
+        uses: jlumbroso/free-disk-space@main
+        with:
+          tool-cache: false
+          android: true
+          dotnet: true
+          haskell: true
+          docker-images: true
+          large-packages: true
+          swap-storage: false
+
+      - name: Checkout repository
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 1
+          lfs: false
+
+      # Best-effort cache of the Unity import cache. This project may exceed
+      # GitHub's 10 GB cache limit; a failed cache save only costs build time.
+      - name: Cache Unity Library
+        uses: actions/cache@v4
+        continue-on-error: true
+        with:
+          path: Library
+          key: Library-Android-6000.4.8f1
+          restore-keys: |
+            Library-Android-
+
+      - name: Activate Unity license
+        uses: game-ci/unity-activate@v2
+        env:
+          UNITY_EMAIL: ${{ secrets.UNITY_EMAIL }}
+          UNITY_PASSWORD: ${{ secrets.UNITY_PASSWORD }}
+          UNITY_SERIAL: ${{ secrets.UNITY_SERIAL }}
+
+      - name: Build Android APK
+        uses: game-ci/unity-builder@v4
+        env:
+          UNITY_EMAIL: ${{ secrets.UNITY_EMAIL }}
+          UNITY_PASSWORD: ${{ secrets.UNITY_PASSWORD }}
+          UNITY_SERIAL: ${{ secrets.UNITY_SERIAL }}
+        with:
+          unityVersion: 6000.4.8f1
+          targetPlatform: Android
+          androidExportType: androidPackage
+
+      - name: Return Unity license
+        uses: game-ci/unity-return-license@v2
+        if: always()
+
+      - name: Upload APK artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: Penrose-Android-APK
+          path: build/Android/*.apk
+          if-no-files-found: error
+          retention-days: 14
