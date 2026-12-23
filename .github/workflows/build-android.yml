@@ -138,6 +138,7 @@ jobs:
               command -v xvfb-run >/dev/null 2>&1 && WRAP="xvfb-run -a"
               # shellcheck disable=SC2086
               $WRAP "$UNITY_BIN" \
+                -batchmode -nographics \
                 -projectPath /project \
                 -buildTarget Android \
                 -executeMethod Penrose.EditorBuild.BuildAndroidAPK \
