@@ -38,7 +38,11 @@ public static class MobileSettings
         Volume = PlayerPrefs.GetFloat(KeyVolume, 1f);
         TargetFps = PlayerPrefs.GetInt(KeyFps, 60);
         QualityLevel = PlayerPrefs.GetInt(KeyQuality, -1);
-        PostProcessingEnabled = PlayerPrefs.GetInt(KeyPostProcessing, 1) == 1;
+        // Post-processing is one of the heaviest full-screen costs on mobile
+        // GPUs, so it defaults to OFF on phones/tablets (ON elsewhere). A
+        // saved player choice always wins.
+        PostProcessingEnabled = PlayerPrefs.GetInt(
+            KeyPostProcessing, Application.isMobilePlatform ? 0 : 1) == 1;
 
         ApplyGlobal();
 
