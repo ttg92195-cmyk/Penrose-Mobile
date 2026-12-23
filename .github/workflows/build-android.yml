@@ -109,13 +109,21 @@ jobs:
               set -o pipefail
 
               echo "=== [1/3] Locate Unity Licensing Client ==="
-              LIC="$(find /opt -maxdepth 4 -name Unity.Licensing.Client -type f | head -n 1 || true)"
+              LIC="$(find /opt -name "Unity.Licensing.Client*" 2>/dev/null | head -n 1 || true)"
               if [ -z "$LIC" ]; then
-                echo "##[error]Unity.Licensing.Client not found under /opt"
-                find /opt -maxdepth 3 -type d | head -30
+                for CAND in \
+                  /opt/unity/Editor/Unity.Licensing.Client \
+                  /opt/unity/Editor/Data/Resources/LicensingClient/Unity.Licensing.Client; do
+                  [ -e "$CAND" ] && LIC="$CAND" && break
+                done
+              fi
+              if [ -z "$LIC" ]; then
+                echo "##[error]Unity.Licensing.Client not found - searching whole fs:"
+                find / \( -iname "*Licensing*" \) -not -path "/proc/*" 2>/dev/null | head -30
                 exit 1
               fi
               echo "Licensing client: $LIC"
+              ls -la "$LIC" || true
               "$LIC" --help 2>&1 | head -60 || true
 
               echo "=== [2/3] Activate Personal license (email + password) ==="
