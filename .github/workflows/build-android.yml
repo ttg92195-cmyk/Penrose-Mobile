@@ -1,21 +1,23 @@
-# PENROSE - Android APK build via GameCI (https://game.ci)
+# PENROSE - Android APK build via GitHub Actions (no GameCI actions).
 #
-# How to use:
-#   1. Add repository secrets (Settings -> Secrets and variables -> Actions):
-#        UNITY_LICENSE  - contents of your Unity Personal .ulf license file.
-#                         REQUIRED for Personal (free) licenses. Get it from
-#                         your own PC: C:\ProgramData\Unity\Unity_lic.ulf
-#                         (open with Notepad, select all, copy, paste here),
-#                         or via the "Acquire license file" workflow artifact
-#                         (.alf -> upload at https://license.unity3d.com/manual).
-#        UNITY_EMAIL / UNITY_PASSWORD - only used with a Pro serial.
-#        UNITY_SERIAL   - Unity Pro serial only (leave EMPTY for Personal).
-#      NOTE: GameCI cannot activate a Personal license with email+password
-#      alone - the UNITY_LICENSE secret is mandatory for Personal licenses.
+# Why not GameCI: GameCI's unity-activate/unity-builder only support two
+# activation strategies - UNITY_LICENSE (a .ulf file) or UNITY_SERIAL (Pro).
+# Unity removed Personal .alf offline activation from license.unity3d.com
+# (Enterprise/Industry seats only) and the Personal .ulf can only be created
+# by Unity Hub, which needs a PC. The user has no PC.
+#
+# This workflow instead uses Unity's official Licensing Client directly,
+# which DOES support Personal activation from email + password alone
+# (UNITY_EMAIL / UNITY_PASSWORD secrets), inside the official unityci editor
+# docker image. No .ulf, no serial, no PC needed.
+#
+#   1. Secrets required (Settings -> Secrets and variables -> Actions):
+#        UNITY_EMAIL    - Unity account email
+#        UNITY_PASSWORD - Unity account password
 #   2. Actions tab -> "Build Android APK" -> Run workflow.
-#   3. Download the APK from the run's Artifacts section.
+#   3. Download the APK from the run's Artifacts section (Penrose-Android-APK).
 #
-# The APK is signed with a debug keystore (fine for sideload testing;
+# The APK is signed with Unity's debug keystore (fine for sideload testing;
 # a release keystore is required later for Google Play).
 
 name: Build Android APK
@@ -33,14 +35,9 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       # This project is ~7 GB; the runner SSD starts with ~14 GB free.
-      # Remove preinstalled toolchains to make room (~25 GB freed).
-      # swap-storage stays: IL2CPP linking is memory hungry.
-      #
-      # NOTE: this job must NOT use Docker actions (e.g. game-ci/unity-return-license@v2):
-      # GitHub pre-builds their images at job start, and the docker-images
-      # cleanup below deletes them again, which would break those steps.
-      # unity-activate/unity-builder are Node actions that pull their own
-      # Docker images AFTER this cleanup, so they are unaffected.
+      # Remove preinstalled toolchains to make room. swap-storage stays:
+      # IL2CPP linking is memory hungry. No Docker actions are used in this
+      # job, so the docker-images cleanup is safe here.
       - name: Free disk space
         uses: jlumbroso/free-disk-space@main
         with:
@@ -58,8 +55,8 @@ jobs:
           fetch-depth: 1
           lfs: false
 
-      # Best-effort cache of the Unity import cache. This project may exceed
-      # GitHub's 10 GB cache limit; a failed cache save only costs build time.
+      # Best-effort cache of the Unity import cache. A failed cache save
+      # only costs build time.
       - name: Cache Unity Library
         uses: actions/cache@v4
         continue-on-error: true
@@ -69,57 +66,74 @@ jobs:
           restore-keys: |
             Library-Android-
 
-      # Fail fast (before any Docker image is pulled) when the license secret
-      # is missing, with instructions instead of GameCI's cryptic error.
-      - name: Verify Unity license secret
+      - name: Verify secrets
         run: |
-          if [ -z "$UNITY_LICENSE" ] && [ -z "$UNITY_SERIAL" ]; then
-            echo "##[error]UNITY_LICENSE secret is empty - a Personal license cannot be activated with email+password alone."
-            echo "##[error]Fix: open C:\\ProgramData\\Unity\\Unity_lic.ulf on your PC with Notepad,"
-            echo "##[error]select all, copy, then add it as repository secret UNITY_LICENSE:"
-            echo "##[error]GitHub -> Settings -> Secrets and variables -> Actions -> New repository secret."
-            echo "##[error]Alternative: run the 'Acquire license file' workflow, download the .alf artifact,"
-            echo "##[error]upload it at https://license.unity3d.com/manual and paste the resulting .ulf content."
+          if [ -z "$UNITY_EMAIL" ]; then
+            echo "##[error]UNITY_EMAIL secret is missing."
             exit 1
           fi
-          if [ -z "$UNITY_LICENSE" ] && [ -n "$UNITY_SERIAL" ]; then
-            echo "UNITY_SERIAL provided - using serial activation."
+          if [ -z "$UNITY_PASSWORD" ]; then
+            echo "##[error]UNITY_PASSWORD secret is missing."
+            exit 1
           fi
-          if [ -n "$UNITY_LICENSE" ]; then
-            if echo "$UNITY_LICENSE" | head -c 200 | grep -qi "PUBLIC KEY"; then
-              echo "UNITY_LICENSE looks like a .ulf license file. OK."
-            else
-              echo "##[warning]UNITY_LICENSE is set but does not look like a .ulf file (expected XML with a PUBLIC KEY)."
-              echo "##[warning]Double-check that you pasted the FULL content of Unity_lic.ulf, not an .alf file."
-            fi
-          fi
+          echo "UNITY_EMAIL and UNITY_PASSWORD are set."
         env:
-          UNITY_LICENSE: ${{ secrets.UNITY_LICENSE }}
-          UNITY_SERIAL: ${{ secrets.UNITY_SERIAL }}
-
-      # Personal license: activation straight from the .ulf file content.
-      # Unity's license server is never contacted (avoids HTTP 429 rate
-      # limiting that affects GitHub runner IPs). Unity version does not
-      # matter for license-file activation, so the small default image is used.
-      - name: Activate Unity license
-        uses: game-ci/unity-activate@v2
-        env:
-          UNITY_LICENSE: ${{ secrets.UNITY_LICENSE }}
           UNITY_EMAIL: ${{ secrets.UNITY_EMAIL }}
           UNITY_PASSWORD: ${{ secrets.UNITY_PASSWORD }}
-          UNITY_SERIAL: ${{ secrets.UNITY_SERIAL }}
 
+      # Direct build inside the official unityci editor image:
+      #   1. Activate the Personal license with the Unity Licensing Client
+      #      (email + password only - no .ulf, no serial).
+      #   2. Run the editor with the Penrose.EditorBuild.BuildAndroidAPK
+      #      method (Assets/Editor/AndroidBuildScript.cs) to produce
+      #      build/Android/Penrose.apk.
       - name: Build Android APK
-        uses: game-ci/unity-builder@v4
+        timeout-minutes: 180
         env:
-          UNITY_LICENSE: ${{ secrets.UNITY_LICENSE }}
           UNITY_EMAIL: ${{ secrets.UNITY_EMAIL }}
           UNITY_PASSWORD: ${{ secrets.UNITY_PASSWORD }}
-          UNITY_SERIAL: ${{ secrets.UNITY_SERIAL }}
-        with:
-          unityVersion: 6000.4.8f1
-          targetPlatform: Android
-          androidExportType: androidPackage
+        run: |
+          set -euo pipefail
+          IMAGE="unityci/editor:ubuntu-6000.4.8f1-android-3"
+          echo "Pulling editor image: $IMAGE"
+          docker pull "$IMAGE"
+
+          docker run --rm \
+            -v "$PWD":/project \
+            -w /project \
+            -e UNITY_EMAIL \
+            -e UNITY_PASSWORD \
+            -e HOME=/root \
+            "$IMAGE" \
+            /bin/bash -ec '
+              set -o pipefail
+
+              echo "=== [1/3] Locate Unity Licensing Client ==="
+              LIC="$(find /opt -maxdepth 4 -name Unity.Licensing.Client -type f | head -n 1 || true)"
+              if [ -z "$LIC" ]; then
+                echo "##[error]Unity.Licensing.Client not found under /opt"
+                find /opt -maxdepth 3 -type d | head -30
+                exit 1
+              fi
+              echo "Licensing client: $LIC"
+              "$LIC" --help 2>&1 | head -60 || true
+
+              echo "=== [2/3] Activate Personal license (email + password) ==="
+              "$LIC" --activate-all --include-personal \
+                --username "$UNITY_EMAIL" --password "$UNITY_PASSWORD"
+
+              echo "=== [3/3] Build Android APK ==="
+              UNITY_BIN="$(command -v unity-editor || echo /opt/unity/Editor/Unity)"
+              echo "Editor binary: $UNITY_BIN"
+              WRAP=""
+              command -v xvfb-run >/dev/null 2>&1 && WRAP="xvfb-run -a"
+              # shellcheck disable=SC2086
+              $WRAP "$UNITY_BIN" \
+                -projectPath /project \
+                -buildTarget Android \
+                -executeMethod Penrose.EditorBuild.BuildAndroidAPK \
+                -logFile /dev/stdout
+            '
 
       - name: Upload APK artifact
         uses: actions/upload-artifact@v4
