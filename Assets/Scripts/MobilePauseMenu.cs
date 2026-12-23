@@ -47,6 +47,8 @@ public class MobilePauseMenu : MonoBehaviour
     private Slider _sensitivitySlider;
     private Slider _volumeSlider;
     private Toggle _postProcessingToggle;
+    private Button _autoQualityButton;
+    private Text _qualityNote;
 
     private static readonly Color SettingsPanelColor = new Color(0.03f, 0.03f, 0.04f, 0.97f);
     private static readonly Color SettingsButtonColor = new Color(0.14f, 0.14f, 0.16f, 1f);
@@ -293,7 +295,17 @@ public class MobilePauseMenu : MonoBehaviour
 
         // Graphics quality row
         AddLayoutText(content.transform, "GRAPHICS QUALITY", 30, SettingsMutedColor, 40f);
+        _qualityNote = AddLayoutText(content.transform, "", 24, SettingsMutedColor, 34f);
         var qualityRow = CreateLayoutRow(content.transform, 92f);
+
+        // AUTO = device-based preset (recommended).
+        _autoQualityButton = CreateLayoutButton(qualityRow.transform, "AUTO", 30,
+            () =>
+            {
+                MobileSettings.SetAutoQuality();
+                RefreshSettingsValues();
+            });
+
         var qualityNames = QualitySettings.names;
         for (int i = 0; i < qualityNames.Length; i++)
         {
@@ -354,9 +366,18 @@ public class MobilePauseMenu : MonoBehaviour
 
     private void RefreshSettingsValues()
     {
+        SetSettingsButtonSelected(_autoQualityButton, MobileSettings.IsAutoQuality);
+
         int quality = QualitySettings.GetQualityLevel();
         for (int i = 0; i < _qualityButtons.Count; i++)
-            SetSettingsButtonSelected(_qualityButtons[i], i == quality);
+            SetSettingsButtonSelected(_qualityButtons[i],
+                !MobileSettings.IsAutoQuality && i == quality);
+
+        if (_qualityNote != null)
+        {
+            _qualityNote.text = "AUTO = BEST FOR THIS DEVICE (" +
+                MobileDeviceTier.TierName(MobileSettings.DetectedTier) + ")";
+        }
 
         int[] fpsChoices = { 30, 45, 60 };
         for (int i = 0; i < _fpsButtons.Count; i++)
