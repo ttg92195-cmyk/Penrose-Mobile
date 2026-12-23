@@ -79,13 +79,10 @@ public static class MobileSettings
     {
         // Post-processing is one of the heaviest full-screen costs on mobile
         // GPUs; the Settings panel lets the player switch it off.
+        // PostProcessing Stack v2 exposes the camera-side component as
+        // PostProcessLayer (there is no PostProcessBehaviour type).
         try
         {
-            var behaviour = UnityEngine.Object.FindFirstObjectByType<PostProcessBehaviour>(
-                FindObjectsInactive.Include);
-            if (behaviour != null)
-                behaviour.enabled = PostProcessingEnabled;
-
             var layer = UnityEngine.Object.FindFirstObjectByType<PostProcessLayer>(
                 FindObjectsInactive.Include);
             if (layer != null)
