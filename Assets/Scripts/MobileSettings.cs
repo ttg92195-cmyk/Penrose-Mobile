@@ -1,5 +1,6 @@
 using System;
 using UnityEngine;
+using UnityEngine.UI;
 using UnityEngine.SceneManagement;
 using UnityEngine.Rendering.PostProcessing;
 
@@ -238,7 +239,7 @@ public static class MobileSettings
         {
             var canvasGo = new GameObject(
                 "MobileSettingsToast", typeof(Canvas), typeof(CanvasScaler));
-            Object.DontDestroyOnLoad(canvasGo);
+            UnityEngine.Object.DontDestroyOnLoad(canvasGo);
 
             var canvas = canvasGo.GetComponent<Canvas>();
             canvas.renderMode = RenderMode.ScreenSpaceOverlay;
@@ -277,7 +278,7 @@ public static class MobileSettings
             text.alignment = TextAnchor.MiddleCenter;
             text.raycastTarget = false;
 
-            Object.Destroy(canvasGo, 5f);
+            UnityEngine.Object.Destroy(canvasGo, 5f);
         }
         catch (Exception e)
         {
