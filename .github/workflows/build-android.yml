@@ -98,14 +98,17 @@ jobs:
           // from GitHub runners; Gradle falls through to the original repos
           // for anything the mirror does not have.
           def centralMirror = 'https://maven-central.storage-download.googleapis.com/maven2'
+          def aliyunPublic = 'https://maven.aliyun.com/repository/public'
           allprojects {
               buildscript {
                   repositories {
                       maven { url centralMirror }
+                      maven { url aliyunPublic }
                   }
               }
               repositories {
                   maven { url centralMirror }
+                  maven { url aliyunPublic }
               }
           }
           GRADLE_INIT
