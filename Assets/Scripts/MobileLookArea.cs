@@ -58,7 +58,11 @@ public class MobileLookArea : MonoBehaviour,
         if (Vector2.Distance(pointerDownPosition, eventData.position) > tapMovementThreshold)
             movedFinger = true;
 
-        Vector2 delta = eventData.delta * lookInputMultiplier;
+        // lookInputMultiplier is the scene-tuned base; MobileSettings adds
+        // the player's own sensitivity choice from the Settings panel.
+        Vector2 delta = eventData.delta
+            * lookInputMultiplier
+            * MobileSettings.LookSensitivity;
 
         if (player != null)
             player.AddMobileLookInput(delta);
