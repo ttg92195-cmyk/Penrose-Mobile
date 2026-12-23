@@ -34,6 +34,8 @@ public class HomeMenu : MonoBehaviour
 
     private readonly List<Button> _qualityButtons = new List<Button>();
     private readonly List<Button> _fpsButtons = new List<Button>();
+    private Button _autoQualityButton;
+    private Text _qualityNote;
     private Slider _sensitivitySlider;
     private Slider _volumeSlider;
     private Toggle _postProcessingToggle;
@@ -225,7 +227,17 @@ public class HomeMenu : MonoBehaviour
 
         // Graphics quality
         CreateText(parent, "GRAPHICS QUALITY", 38, MutedColor, 56f);
+        _qualityNote = CreateText(parent, "", 30, MutedColor, 42f);
         HorizontalLayoutGroup qualityRow = CreateRow(parent, 110f);
+
+        // AUTO = device-based preset (recommended, changes nothing until pressed).
+        _autoQualityButton = CreateButton(qualityRow.transform, "AUTO", 40,
+            () =>
+            {
+                MobileSettings.SetAutoQuality();
+                RefreshValues();
+            });
+
         string[] qualityNames = QualitySettings.names;
         for (int i = 0; i < qualityNames.Length; i++)
         {
@@ -275,8 +287,17 @@ public class HomeMenu : MonoBehaviour
 
     private void RefreshValues()
     {
+        SetSelected(_autoQualityButton, MobileSettings.IsAutoQuality);
+
         for (int i = 0; i < _qualityButtons.Count; i++)
-            SetSelected(_qualityButtons[i], i == QualitySettings.GetQualityLevel());
+            SetSelected(_qualityButtons[i],
+                !MobileSettings.IsAutoQuality && i == QualitySettings.GetQualityLevel());
+
+        if (_qualityNote != null)
+        {
+            _qualityNote.text = "AUTO = BEST FOR THIS DEVICE (" +
+                MobileDeviceTier.TierName(MobileSettings.DetectedTier) + ")";
+        }
 
         for (int i = 0; i < _fpsButtons.Count; i++)
         {
