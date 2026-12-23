@@ -11,12 +11,17 @@ using UnityEditor;
 /// <summary>
 /// Mobile pause system for PENROSE.
 /// Creates a floating pause button (top-right) and a pause overlay
-/// (Resume / Restart / Quit) for gameplay scenes, only on mobile platforms
-/// (always in the Editor for testing).
+/// (Resume / Restart / Settings / Quit) for gameplay scenes, only on mobile
+/// platforms (always in the Editor for testing).
 ///
 /// Pausing uses Time.timeScale = 0, which freezes the player controller,
 /// battery drain, anomaly timers, teleport triggers and all scaled audio
 /// without any changes to the existing gameplay scripts.
+///
+/// The SETTINGS entry opens a fully runtime-built overlay (same style as the
+/// main menu Settings panel) so the player can change quality, target FPS,
+/// look sensitivity, volume and post-processing mid-game. All values go
+/// through MobileSettings and persist across sessions.
 /// </summary>
 public class MobilePauseMenu : MonoBehaviour
 {
@@ -32,6 +37,44 @@ public class MobilePauseMenu : MonoBehaviour
     private FirstPersonController _playerController;
 
     private bool _paused;
+
+    // In-game settings overlay state.
+    private GameObject _settingsPanel;
+    private readonly System.Collections.Generic.List<Button> _qualityButtons =
+        new System.Collections.Generic.List<Button>();
+    private readonly System.Collections.Generic.List<Button> _fpsButtons =
+        new System.Collections.Generic.List<Button>();
+    private Slider _sensitivitySlider;
+    private Slider _volumeSlider;
+    private Toggle _postProcessingToggle;
+
+    private static readonly Color SettingsPanelColor = new Color(0.03f, 0.03f, 0.04f, 0.97f);
+    private static readonly Color SettingsButtonColor = new Color(0.14f, 0.14f, 0.16f, 1f);
+    private static readonly Color SettingsSelectedColor = new Color(0.78f, 0.48f, 0.10f, 1f);
+    private static readonly Color SettingsFillColor = new Color(0.78f, 0.48f, 0.10f, 1f);
+    private static readonly Color SettingsTextColor = new Color(0.92f, 0.90f, 0.86f, 1f);
+    private static readonly Color SettingsMutedColor = new Color(0.65f, 0.63f, 0.60f, 1f);
+    private static readonly Color SettingsTrackColor = new Color(0.10f, 0.10f, 0.12f, 1f);
+    private static readonly Color SettingsHandleColor = new Color(0.95f, 0.93f, 0.88f, 1f);
+
+    private static Sprite _whiteSprite;
+
+    private static Sprite WhiteSprite
+    {
+        get
+        {
+            if (_whiteSprite == null)
+            {
+                _whiteSprite = Sprite.Create(
+                    Texture2D.whiteTexture,
+                    new Rect(0f, 0f, Texture2D.whiteTexture.width, Texture2D.whiteTexture.height),
+                    new Vector2(0.5f, 0.5f),
+                    100f);
+            }
+
+            return _whiteSprite;
+        }
+    }
 
     /// <summary>True when the pause UI should exist (mobile or editor testing).</summary>
     public static bool ShouldEnable
@@ -198,6 +241,357 @@ public class MobilePauseMenu : MonoBehaviour
     }
 
     // --------------------------------------------------
+    // IN-GAME SETTINGS OVERLAY
+    // --------------------------------------------------
+
+    private void ShowSettings()
+    {
+        if (_settingsPanel == null)
+            BuildSettingsUI();
+
+        if (_settingsPanel == null)
+            return;
+
+        _panel.SetActive(false);
+        _settingsPanel.SetActive(true);
+        RefreshSettingsValues();
+    }
+
+    private void HideSettings()
+    {
+        if (_settingsPanel != null)
+            _settingsPanel.SetActive(false);
+
+        _panel.SetActive(true);
+    }
+
+    private void BuildSettingsUI()
+    {
+        _settingsPanel = CreateChild("SettingsPanel", transform,
+            Vector2.zero, Vector2.one, Vector2.zero, Vector2.zero);
+        StretchFull(_settingsPanel.GetComponent<RectTransform>());
+        AddImage(_settingsPanel, WhiteSprite, SettingsPanelColor);
+
+        // Vertical content stack, sized for landscape phones.
+        var content = CreateChild("Content", _settingsPanel.transform,
+            new Vector2(0.5f, 1f), new Vector2(0.5f, 1f),
+            new Vector2(0f, -30f), new Vector2(940f, 1020f));
+        content.AddComponent<VerticalLayoutGroup>();
+        var layout = content.GetComponent<VerticalLayoutGroup>();
+        layout.childAlignment = TextAnchor.UpperCenter;
+        layout.spacing = 16f;
+        layout.padding = new RectOffset(0, 0, 20, 20);
+        layout.childControlWidth = true;
+        layout.childControlHeight = false;
+        layout.childForceExpandWidth = true;
+        layout.childForceExpandHeight = false;
+
+        var contentRect = (RectTransform)content.transform;
+
+        // Title
+        AddLayoutText(content.transform, "SETTINGS", 54, SettingsTextColor, 84f);
+
+        // Graphics quality row
+        AddLayoutText(content.transform, "GRAPHICS QUALITY", 30, SettingsMutedColor, 40f);
+        var qualityRow = CreateLayoutRow(content.transform, 92f);
+        var qualityNames = QualitySettings.names;
+        for (int i = 0; i < qualityNames.Length; i++)
+        {
+            int level = i;
+            _qualityButtons.Add(CreateLayoutButton(
+                qualityRow.transform, qualityNames[i].ToUpperInvariant(), 30,
+                () =>
+                {
+                    MobileSettings.SetQualityLevel(level);
+                    RefreshSettingsValues();
+                }));
+        }
+
+        // Target FPS row
+        AddLayoutText(content.transform, "TARGET FRAME RATE", 30, SettingsMutedColor, 40f);
+        var fpsRow = CreateLayoutRow(content.transform, 92f);
+        int[] fpsChoices = { 30, 45, 60 };
+        foreach (int fps in fpsChoices)
+        {
+            int value = fps;
+            _fpsButtons.Add(CreateLayoutButton(
+                fpsRow.transform, value + " FPS", 30,
+                () =>
+                {
+                    MobileSettings.SetTargetFps(value);
+                    RefreshSettingsValues();
+                }));
+        }
+
+        // Look sensitivity
+        AddLayoutText(content.transform, "LOOK SENSITIVITY", 30, SettingsMutedColor, 40f);
+        _sensitivitySlider = CreateLayoutSlider(
+            content.transform, 0.3f, 3f,
+            value => MobileSettings.SetLookSensitivity(value));
+
+        // Volume
+        AddLayoutText(content.transform, "SOUND VOLUME", 30, SettingsMutedColor, 40f);
+        _volumeSlider = CreateLayoutSlider(
+            content.transform, 0f, 1f,
+            value => MobileSettings.SetVolume(value));
+
+        // Post processing
+        _postProcessingToggle = CreateLayoutToggle(
+            content.transform, "POST PROCESSING (OFF = MORE FPS)",
+            value => MobileSettings.SetPostProcessing(value));
+
+        // Back
+        _backButton = CreateLayoutButton(content.transform, "BACK", 34, HideSettings);
+        var backLe = _backButton.GetComponent<LayoutElement>();
+        if (backLe != null)
+            backLe.preferredHeight = 88f;
+
+        // Keep the stack inside the content rect if the panel is tight.
+        contentRect.anchoredPosition = new Vector2(0f, -24f);
+    }
+
+    private Button _backButton;
+
+    private void RefreshSettingsValues()
+    {
+        int quality = QualitySettings.GetQualityLevel();
+        for (int i = 0; i < _qualityButtons.Count; i++)
+            SetSettingsButtonSelected(_qualityButtons[i], i == quality);
+
+        int[] fpsChoices = { 30, 45, 60 };
+        for (int i = 0; i < _fpsButtons.Count; i++)
+            SetSettingsButtonSelected(_fpsButtons[i],
+                i < fpsChoices.Length && fpsChoices[i] == MobileSettings.TargetFps);
+
+        if (_sensitivitySlider != null)
+            _sensitivitySlider.SetValueWithoutNotify(MobileSettings.LookSensitivity);
+
+        if (_volumeSlider != null)
+            _volumeSlider.SetValueWithoutNotify(MobileSettings.Volume);
+
+        if (_postProcessingToggle != null)
+            _postProcessingToggle.SetIsOnWithoutNotify(MobileSettings.PostProcessingEnabled);
+    }
+
+    private static void SetSettingsButtonSelected(Button button, bool selected)
+    {
+        if (button == null)
+            return;
+
+        var image = button.GetComponent<Image>();
+        if (image != null)
+            image.color = selected ? SettingsSelectedColor : SettingsButtonColor;
+
+        var text = button.GetComponentInChildren<Text>(true);
+        if (text != null)
+            text.color = selected ? Color.white : SettingsTextColor;
+    }
+
+    private Text AddLayoutText(Transform parent, string label, int size,
+        Color color, float height)
+    {
+        var go = new GameObject("Text_" + label, typeof(RectTransform), typeof(Text));
+        go.transform.SetParent(parent, false);
+
+        var le = go.AddComponent<LayoutElement>();
+        le.preferredHeight = height;
+        le.minHeight = height;
+
+        var text = go.GetComponent<Text>();
+        text.font = GetDefaultFont();
+        text.text = label;
+        text.fontSize = size;
+        text.color = color;
+        text.alignment = TextAnchor.MiddleCenter;
+        text.horizontalOverflow = HorizontalWrapMode.Overflow;
+        text.verticalOverflow = VerticalWrapMode.Overflow;
+        text.raycastTarget = false;
+        return text;
+    }
+
+    private GameObject CreateLayoutRow(Transform parent, float height)
+    {
+        var row = new GameObject("Row", typeof(RectTransform), typeof(HorizontalLayoutGroup));
+        row.transform.SetParent(parent, false);
+
+        var le = row.AddComponent<LayoutElement>();
+        le.preferredHeight = height;
+        le.minHeight = height;
+
+        var h = row.GetComponent<HorizontalLayoutGroup>();
+        h.spacing = 14f;
+        h.childAlignment = TextAnchor.MiddleCenter;
+        h.childControlWidth = true;
+        h.childControlHeight = true;
+        h.childForceExpandWidth = true;
+        h.childForceExpandHeight = true;
+        return row;
+    }
+
+    private Button CreateLayoutButton(Transform parent, string label, int fontSize,
+        System.Action onClick)
+    {
+        var go = new GameObject("Btn_" + label,
+            typeof(RectTransform), typeof(Image), typeof(Button));
+        go.transform.SetParent(parent, false);
+
+        var le = go.AddComponent<LayoutElement>();
+        le.preferredHeight = 84f;
+        le.minHeight = 84f;
+
+        var image = go.GetComponent<Image>();
+        image.sprite = WhiteSprite;
+        image.color = SettingsButtonColor;
+        image.type = Image.Type.Sliced;
+
+        var button = go.GetComponent<Button>();
+        button.targetGraphic = image;
+        button.onClick.AddListener(() => onClick());
+
+        var textGo = new GameObject("Text", typeof(RectTransform), typeof(Text));
+        textGo.transform.SetParent(go.transform, false);
+        var textRect = (RectTransform)textGo.transform;
+        textRect.anchorMin = Vector2.zero;
+        textRect.anchorMax = Vector2.one;
+        textRect.offsetMin = Vector2.zero;
+        textRect.offsetMax = Vector2.zero;
+
+        var text = textGo.GetComponent<Text>();
+        text.font = GetDefaultFont();
+        text.text = label;
+        text.fontSize = fontSize;
+        text.color = SettingsTextColor;
+        text.alignment = TextAnchor.MiddleCenter;
+        text.raycastTarget = false;
+        return button;
+    }
+
+    private Slider CreateLayoutSlider(Transform parent, float min, float max,
+        System.Action<float> onValue)
+    {
+        var go = new GameObject("Slider",
+            typeof(RectTransform), typeof(Image), typeof(Slider));
+        go.transform.SetParent(parent, false);
+
+        var le = go.AddComponent<LayoutElement>();
+        le.preferredHeight = 54f;
+        le.minHeight = 54f;
+
+        var background = go.GetComponent<Image>();
+        background.sprite = WhiteSprite;
+        background.color = SettingsTrackColor;
+        background.type = Image.Type.Sliced;
+
+        var fillArea = new GameObject("Fill Area", typeof(RectTransform));
+        fillArea.transform.SetParent(go.transform, false);
+        var fillAreaRect = (RectTransform)fillArea.transform;
+        fillAreaRect.anchorMin = new Vector2(0f, 0.25f);
+        fillAreaRect.anchorMax = new Vector2(1f, 0.75f);
+        fillAreaRect.pivot = new Vector2(0.5f, 0.5f);
+        fillAreaRect.offsetMin = new Vector2(10f, 0f);
+        fillAreaRect.offsetMax = new Vector2(-10f, 0f);
+
+        var fill = new GameObject("Fill", typeof(RectTransform), typeof(Image));
+        fill.transform.SetParent(fillArea.transform, false);
+        var fillRect = (RectTransform)fill.transform;
+        fillRect.anchorMin = new Vector2(0f, 0f);
+        fillRect.anchorMax = new Vector2(0f, 1f);
+        fillRect.pivot = new Vector2(0f, 0.5f);
+        fillRect.sizeDelta = Vector2.zero;
+        var fillImage = fill.GetComponent<Image>();
+        fillImage.sprite = WhiteSprite;
+        fillImage.color = SettingsFillColor;
+        fillImage.raycastTarget = false;
+
+        var handleArea = new GameObject("Handle Slide Area", typeof(RectTransform));
+        handleArea.transform.SetParent(go.transform, false);
+        var handleAreaRect = (RectTransform)handleArea.transform;
+        handleAreaRect.anchorMin = Vector2.zero;
+        handleAreaRect.anchorMax = Vector2.one;
+        handleAreaRect.pivot = new Vector2(0.5f, 0.5f);
+        handleAreaRect.offsetMin = new Vector2(20f, 0f);
+        handleAreaRect.offsetMax = new Vector2(-20f, 0f);
+
+        var handle = new GameObject("Handle", typeof(RectTransform), typeof(Image));
+        handle.transform.SetParent(handleArea.transform, false);
+        var handleRect = (RectTransform)handle.transform;
+        handleRect.anchorMin = new Vector2(0f, 0f);
+        handleRect.anchorMax = new Vector2(0f, 1f);
+        handleRect.pivot = new Vector2(0.5f, 0.5f);
+        handleRect.sizeDelta = new Vector2(28f, 0f);
+        var handleImage = handle.GetComponent<Image>();
+        handleImage.sprite = WhiteSprite;
+        handleImage.color = SettingsHandleColor;
+
+        var slider = go.GetComponent<Slider>();
+        slider.fillRect = fillRect;
+        slider.handleRect = handleRect;
+        slider.targetGraphic = handleImage;
+        slider.direction = Slider.Direction.LeftToRight;
+        slider.minValue = min;
+        slider.maxValue = max;
+        slider.value = min;
+        slider.onValueChanged.AddListener(v => onValue(v));
+        return slider;
+    }
+
+    private Toggle CreateLayoutToggle(Transform parent, string label,
+        System.Action<bool> onValue)
+    {
+        var row = new GameObject("ToggleRow", typeof(RectTransform));
+        row.transform.SetParent(parent, false);
+        var rowLe = row.AddComponent<LayoutElement>();
+        rowLe.preferredHeight = 74f;
+        rowLe.minHeight = 74f;
+
+        var toggleGo = new GameObject("Checkbox",
+            typeof(RectTransform), typeof(Image), typeof(Toggle));
+        toggleGo.transform.SetParent(row.transform, false);
+        var toggleRect = (RectTransform)toggleGo.transform;
+        toggleRect.anchorMin = new Vector2(0f, 0.5f);
+        toggleRect.anchorMax = new Vector2(0f, 0.5f);
+        toggleRect.pivot = new Vector2(0f, 0.5f);
+        toggleRect.anchoredPosition = new Vector2(40f, 0f);
+        toggleRect.sizeDelta = new Vector2(64f, 64f);
+
+        var backgroundImage = toggleGo.GetComponent<Image>();
+        backgroundImage.sprite = WhiteSprite;
+        backgroundImage.color = SettingsButtonColor;
+        backgroundImage.type = Image.Type.Sliced;
+
+        var check = new GameObject("Checkmark", typeof(RectTransform), typeof(Image));
+        check.transform.SetParent(toggleGo.transform, false);
+        var checkRect = (RectTransform)check.transform;
+        checkRect.anchorMin = new Vector2(0.12f, 0.12f);
+        checkRect.anchorMax = new Vector2(0.88f, 0.88f);
+        var checkImage = check.GetComponent<Image>();
+        checkImage.sprite = WhiteSprite;
+        checkImage.color = SettingsFillColor;
+        checkImage.raycastTarget = false;
+
+        var labelGo = new GameObject("Label", typeof(RectTransform), typeof(Text));
+        labelGo.transform.SetParent(row.transform, false);
+        var labelRect = (RectTransform)labelGo.transform;
+        labelRect.anchorMin = new Vector2(0f, 0f);
+        labelRect.anchorMax = new Vector2(1f, 1f);
+        labelRect.offsetMin = new Vector2(130f, 0f);
+        labelRect.offsetMax = new Vector2(-20f, 0f);
+        var labelText = labelGo.GetComponent<Text>();
+        labelText.font = GetDefaultFont();
+        labelText.text = label;
+        labelText.fontSize = 26;
+        labelText.color = SettingsMutedColor;
+        labelText.alignment = TextAnchor.MiddleLeft;
+        labelText.raycastTarget = false;
+
+        var toggle = toggleGo.GetComponent<Toggle>();
+        toggle.targetGraphic = backgroundImage;
+        toggle.graphic = checkImage;
+        toggle.onValueChanged.AddListener(v => onValue(v));
+        return toggle;
+    }
+
+    // --------------------------------------------------
     // UI CONSTRUCTION
     // --------------------------------------------------
 
@@ -261,7 +655,8 @@ public class MobilePauseMenu : MonoBehaviour
 
         MakeMenuButton("RESUME", 80f, button, Resume);
         MakeMenuButton("RESTART", -70f, button, RestartGame);
-        MakeMenuButton("QUIT", -220f, button, QuitGame);
+        MakeMenuButton("SETTINGS", -220f, button, ShowSettings);
+        MakeMenuButton("QUIT", -370f, button, QuitGame);
 
         _panel.SetActive(false);
     }
