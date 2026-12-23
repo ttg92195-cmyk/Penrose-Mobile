@@ -66,6 +66,52 @@ jobs:
           restore-keys: |
             Library-Android-
 
+      # Gradle dependency cache: the final Gradle stage re-downloads the whole
+      # Android Gradle Plugin toolchain (~200 MB) from Maven Central on every
+      # run. Caching it removes that network download entirely from every
+      # build after the first successful one (and speeds the build up too).
+      - name: Cache Gradle dependencies
+        uses: actions/cache@v4
+        continue-on-error: true
+        with:
+          path: gradle-home
+          key: gradle-android-deps-unity6000-v1
+          restore-keys: |
+            gradle-android-deps-
+
+      # Build #7 failed at the Gradle stage with HTTP 429 "Too Many Requests"
+      # from repo.maven.apache.org / plugins.gradle.org (GitHub-hosted runner
+      # IPs are shared and get rate-limited by Maven Central's CDN). Install a
+      # Gradle init script that adds Google's read-only mirror of Maven Central
+      # to every project (buildscript + dependencies). Repos declared by
+      # Unity's generated Gradle projects stay in place as fallback and Gradle
+      # automatically falls through to them when the mirror misses an artifact
+      # (e.g. google()-only artifacts like com.android.tools.build:gradle).
+      # GRADLE_USER_HOME is redirected into the mounted folder below so the
+      # Gradle run inside the docker container picks the init script up.
+      - name: Install Gradle mirror init script (fixes HTTP 429)
+        run: |
+          mkdir -p "$PWD/gradle-home/init.d"
+          cat > "$PWD/gradle-home/init.d/penrose-mirror.gradle" <<'GRADLE_INIT'
+          // Penrose CI: Maven Central / plugins.gradle.org rate-limit shared
+          // CI IPs with HTTP 429. Google's mirror of Maven Central is reliable
+          // from GitHub runners; Gradle falls through to the original repos
+          // for anything the mirror does not have.
+          def centralMirror = 'https://maven-central.storage-download.googleapis.com/maven2'
+          allprojects {
+              buildscript {
+                  repositories {
+                      maven { url centralMirror }
+                  }
+              }
+              repositories {
+                  maven { url centralMirror }
+              }
+          }
+          GRADLE_INIT
+          echo "Gradle init script installed:"
+          cat "$PWD/gradle-home/init.d/penrose-mirror.gradle"
+
       - name: Verify secrets
         run: |
           if [ -z "$UNITY_EMAIL" ]; then
@@ -100,9 +146,11 @@ jobs:
 
           docker run --rm \
             -v "$PWD":/project \
+            -v "$PWD/gradle-home":/gradle-home \
             -w /project \
             -e UNITY_EMAIL \
             -e UNITY_PASSWORD \
+            -e GRADLE_USER_HOME=/gradle-home \
             -e HOME=/root \
             "$IMAGE" \
             /bin/bash -ec '
