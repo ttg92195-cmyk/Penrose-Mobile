@@ -22,6 +22,11 @@ using UnityEditor;
 /// main menu Settings panel) so the player can change quality, target FPS,
 /// look sensitivity, volume and post-processing mid-game. All values go
 /// through MobileSettings and persist across sessions.
+///
+/// The settings stack is wrapped in a vertical ScrollRect inside the
+/// Screen.safeArea: rows never leave the screen on tall 20:9 phones, the
+/// CLOSE (X) button is pinned to the top-right corner outside the scroll
+/// area so it is always visible and easy to tap.
 /// </summary>
 public class MobilePauseMenu : MonoBehaviour
 {
@@ -40,6 +45,7 @@ public class MobilePauseMenu : MonoBehaviour
 
     // In-game settings overlay state.
     private GameObject _settingsPanel;
+    private ScrollRect _settingsScroll;
     private readonly System.Collections.Generic.List<Button> _qualityButtons =
         new System.Collections.Generic.List<Button>();
     private readonly System.Collections.Generic.List<Button> _fpsButtons =
@@ -61,6 +67,7 @@ public class MobilePauseMenu : MonoBehaviour
     private static readonly Color SettingsMutedColor = new Color(0.65f, 0.63f, 0.60f, 1f);
     private static readonly Color SettingsTrackColor = new Color(0.10f, 0.10f, 0.12f, 1f);
     private static readonly Color SettingsHandleColor = new Color(0.95f, 0.93f, 0.88f, 1f);
+    private static readonly Color SettingsCloseColor = new Color(0.22f, 0.22f, 0.25f, 0.98f);
 
     private static Sprite _whiteSprite;
 
@@ -196,6 +203,9 @@ public class MobilePauseMenu : MonoBehaviour
         if (_pauseButtonRoot != null)
             _pauseButtonRoot.SetActive(false);
 
+        // Hide the gameplay touch buttons while any pause UI is up.
+        PenroseMobile.MobileActionButtons.SetSuppressed(true);
+
         // Release any stuck input so the player does not keep moving.
         if (_playerBehaviour != null)
             _playerBehaviour.paused = true;
@@ -221,6 +231,9 @@ public class MobilePauseMenu : MonoBehaviour
 
         if (_pauseButtonRoot != null)
             _pauseButtonRoot.SetActive(true);
+
+        // Bring the gameplay touch buttons back.
+        PenroseMobile.MobileActionButtons.SetSuppressed(false);
 
         if (_playerBehaviour != null)
             _playerBehaviour.paused = false;
@@ -259,6 +272,11 @@ public class MobilePauseMenu : MonoBehaviour
 
         _panel.SetActive(false);
         _settingsPanel.SetActive(true);
+
+        // Start at the top of the scroll area on every open.
+        if (_settingsScroll != null)
+            _settingsScroll.verticalNormalizedPosition = 1f;
+
         RefreshSettingsValues();
     }
 
@@ -277,32 +295,127 @@ public class MobilePauseMenu : MonoBehaviour
         StretchFull(_settingsPanel.GetComponent<RectTransform>());
         AddImage(_settingsPanel, WhiteSprite, SettingsPanelColor);
 
-        // Vertical content stack, sized for landscape phones.
-        var content = CreateChild("Content", _settingsPanel.transform,
-            new Vector2(0.5f, 1f), new Vector2(0.5f, 1f),
-            new Vector2(0f, -30f), new Vector2(940f, 1020f));
-        content.AddComponent<VerticalLayoutGroup>();
+        // Everything below lives inside the screen's safe area (notches,
+        // punch holes, gesture bars), expressed in this canvas' units.
+        var safeRoot = new GameObject(
+            "SettingsSafeRoot",
+            typeof(RectTransform),
+            typeof(PenroseMobile.MobileSafeAreaFitter));
+        safeRoot.transform.SetParent(_settingsPanel.transform, false);
+        var safeRect = (RectTransform)safeRoot.transform;
+        safeRect.anchorMin = Vector2.zero;
+        safeRect.anchorMax = Vector2.one;
+        safeRect.offsetMin = Vector2.zero;
+        safeRect.offsetMax = Vector2.zero;
+
+        // --- Header: title on the left, CLOSE (X) pinned top-right. ---
+        const float headerHeight = 120f;
+        var header = CreateChild("Header", safeRect,
+            new Vector2(0f, 1f), new Vector2(1f, 1f),
+            new Vector2(0f, -headerHeight * 0.5f),
+            new Vector2(0f, headerHeight));
+
+        var titleGo = new GameObject("Title", typeof(RectTransform), typeof(Text));
+        titleGo.transform.SetParent(header.transform, false);
+        var titleRect = (RectTransform)titleGo.transform;
+        titleRect.anchorMin = new Vector2(0f, 0f);
+        titleRect.anchorMax = new Vector2(1f, 1f);
+        titleRect.pivot = new Vector2(0.5f, 0.5f);
+        titleRect.offsetMin = new Vector2(36f, 0f);
+        titleRect.offsetMax = new Vector2(-150f, 0f);
+        var titleText = titleGo.GetComponent<Text>();
+        titleText.font = GetDefaultFont();
+        titleText.text = "SETTINGS";
+        titleText.fontSize = 52;
+        titleText.fontStyle = FontStyle.Bold;
+        titleText.color = SettingsTextColor;
+        titleText.alignment = TextAnchor.MiddleLeft;
+        titleText.raycastTarget = false;
+
+        var closeButton = CreateChild("CloseButton", safeRect,
+            new Vector2(1f, 1f), new Vector2(1f, 1f),
+            new Vector2(-82f, -82f),
+            new Vector2(104f, 104f));
+        var closeImage = AddImage(closeButton, CreateCircleSprite(), SettingsCloseColor);
+        var closeBtn = closeButton.AddComponent<Button>();
+        closeBtn.targetGraphic = closeImage;
+        closeBtn.onClick.AddListener(HideSettings);
+
+        var closeLabel = CreateChild("Label", closeButton.transform,
+            Vector2.zero, Vector2.one, Vector2.zero, Vector2.zero);
+        StretchFull(closeLabel.GetComponent<RectTransform>());
+        AddText(closeLabel, "X", 56, new Color(0.95f, 0.93f, 0.88f, 1f));
+
+        // --- Scroll area: the settings rows live here and can never leave
+        // the screen, even on short landscape displays. ---
+        var scrollGo = new GameObject(
+            "SettingsScroll",
+            typeof(RectTransform), typeof(Image), typeof(ScrollRect));
+        scrollGo.transform.SetParent(safeRect, false);
+        var scrollRect = (RectTransform)scrollGo.transform;
+        scrollRect.anchorMin = Vector2.zero;
+        scrollRect.anchorMax = Vector2.one;
+        scrollRect.pivot = new Vector2(0.5f, 0.5f);
+        scrollRect.offsetMin = new Vector2(24f, 16f);
+        scrollRect.offsetMax = new Vector2(-24f, -(headerHeight + 12f));
+
+        var scrollImage = scrollGo.GetComponent<Image>();
+        scrollImage.sprite = WhiteSprite;
+        scrollImage.color = new Color(1f, 1f, 1f, 0.02f);
+        scrollImage.raycastTarget = true; // catches drags on empty space
+
+        _settingsScroll = scrollGo.GetComponent<ScrollRect>();
+        _settingsScroll.horizontal = false;
+        _settingsScroll.vertical = true;
+        _settingsScroll.movementType = ScrollRect.MovementType.Elastic;
+        _settingsScroll.elasticity = 0.08f;
+        _settingsScroll.inertia = true;
+        _settingsScroll.decelerationRate = 0.12f;
+        _settingsScroll.scrollSensitivity = 0f; // touch drag only
+
+        var viewport = new GameObject("Viewport", typeof(RectTransform), typeof(RectMask2D));
+        viewport.transform.SetParent(scrollGo.transform, false);
+        var viewportRect = (RectTransform)viewport.transform;
+        viewportRect.anchorMin = Vector2.zero;
+        viewportRect.anchorMax = Vector2.one;
+        viewportRect.offsetMin = Vector2.zero;
+        viewportRect.offsetMax = Vector2.zero;
+
+        var content = new GameObject(
+            "Content",
+            typeof(RectTransform), typeof(VerticalLayoutGroup), typeof(ContentSizeFitter));
+        content.transform.SetParent(viewport.transform, false);
+        var contentRect = (RectTransform)content.transform;
+        contentRect.anchorMin = new Vector2(0f, 1f);
+        contentRect.anchorMax = new Vector2(1f, 1f);
+        contentRect.pivot = new Vector2(0.5f, 1f);
+        contentRect.offsetMin = Vector2.zero;
+        contentRect.offsetMax = Vector2.zero;
+
         var layout = content.GetComponent<VerticalLayoutGroup>();
         layout.childAlignment = TextAnchor.UpperCenter;
-        layout.spacing = 16f;
-        layout.padding = new RectOffset(0, 0, 20, 20);
+        layout.spacing = 12f;
+        layout.padding = new RectOffset(16, 16, 12, 20);
         layout.childControlWidth = true;
         layout.childControlHeight = false;
         layout.childForceExpandWidth = true;
         layout.childForceExpandHeight = false;
 
-        var contentRect = (RectTransform)content.transform;
+        var fitter = content.GetComponent<ContentSizeFitter>();
+        fitter.verticalFit = ContentSizeFitter.FitMode.PreferredSize;
 
-        // Title
-        AddLayoutText(content.transform, "SETTINGS", 54, SettingsTextColor, 84f);
+        _settingsScroll.viewport = viewportRect;
+        _settingsScroll.content = contentRect;
 
-        // Graphics quality row
-        AddLayoutText(content.transform, "GRAPHICS QUALITY", 30, SettingsMutedColor, 40f);
-        _qualityNote = AddLayoutText(content.transform, "", 24, SettingsMutedColor, 34f);
-        var qualityRow = CreateLayoutRow(content.transform, 92f);
+        // --- Rows (tighter spacing and heights for landscape phones).
+        // The header already carries the SETTINGS title, so rows start
+        // directly with the first section to keep the stack short. ---
+        AddLayoutText(content.transform, "GRAPHICS QUALITY", 26, SettingsMutedColor, 34f);
+        _qualityNote = AddLayoutText(content.transform, "", 22, SettingsMutedColor, 28f);
+        var qualityRow = CreateLayoutRow(content.transform, 84f);
 
         // AUTO = device-based preset (recommended).
-        _autoQualityButton = CreateLayoutButton(qualityRow.transform, "AUTO", 30,
+        _autoQualityButton = CreateLayoutButton(qualityRow.transform, "AUTO", 27,
             () =>
             {
                 MobileSettings.SetAutoQuality();
@@ -314,7 +427,7 @@ public class MobilePauseMenu : MonoBehaviour
         {
             int level = i;
             _qualityButtons.Add(CreateLayoutButton(
-                qualityRow.transform, qualityNames[i].ToUpperInvariant(), 30,
+                qualityRow.transform, qualityNames[i].ToUpperInvariant(), 27,
                 () =>
                 {
                     MobileSettings.SetQualityLevel(level);
@@ -323,14 +436,14 @@ public class MobilePauseMenu : MonoBehaviour
         }
 
         // Target FPS row
-        AddLayoutText(content.transform, "TARGET FRAME RATE", 30, SettingsMutedColor, 40f);
-        var fpsRow = CreateLayoutRow(content.transform, 92f);
+        AddLayoutText(content.transform, "TARGET FRAME RATE", 26, SettingsMutedColor, 34f);
+        var fpsRow = CreateLayoutRow(content.transform, 84f);
         int[] fpsChoices = { 30, 45, 60 };
         foreach (int fps in fpsChoices)
         {
             int value = fps;
             _fpsButtons.Add(CreateLayoutButton(
-                fpsRow.transform, value + " FPS", 30,
+                fpsRow.transform, value + " FPS", 27,
                 () =>
                 {
                     MobileSettings.SetTargetFps(value);
@@ -341,8 +454,8 @@ public class MobilePauseMenu : MonoBehaviour
         // Render resolution (native sharpness vs FPS; ScalableBufferManager).
         // 100% renders at the phone's native screen resolution - the old
         // Fixed-DPI 200 setting made everything look like a 240p video.
-        AddLayoutText(content.transform, "RENDER RESOLUTION", 30, SettingsMutedColor, 40f);
-        var renderRow = CreateLayoutRow(content.transform, 92f);
+        AddLayoutText(content.transform, "RENDER RESOLUTION", 26, SettingsMutedColor, 34f);
+        var renderRow = CreateLayoutRow(content.transform, 84f);
         float[] renderScales = { 1f, 0.75f, 0.5f };
         string[] renderLabels = { "100% (SHARPEST)", "75%", "50% (FASTEST)" };
         for (int i = 0; i < renderScales.Length; i++)
@@ -350,7 +463,7 @@ public class MobilePauseMenu : MonoBehaviour
             float scaleValue = renderScales[i];
             string scaleLabel = renderLabels[i];
             _renderScaleButtons.Add(CreateLayoutButton(
-                renderRow.transform, scaleLabel, 26,
+                renderRow.transform, scaleLabel, 24,
                 () =>
                 {
                     MobileSettings.SetRenderScale(scaleValue);
@@ -359,13 +472,13 @@ public class MobilePauseMenu : MonoBehaviour
         }
 
         // Look sensitivity
-        AddLayoutText(content.transform, "LOOK SENSITIVITY", 30, SettingsMutedColor, 40f);
+        AddLayoutText(content.transform, "LOOK SENSITIVITY", 26, SettingsMutedColor, 34f);
         _sensitivitySlider = CreateLayoutSlider(
             content.transform, 0.3f, 3f,
             value => MobileSettings.SetLookSensitivity(value));
 
         // Volume
-        AddLayoutText(content.transform, "SOUND VOLUME", 30, SettingsMutedColor, 40f);
+        AddLayoutText(content.transform, "SOUND VOLUME", 26, SettingsMutedColor, 34f);
         _volumeSlider = CreateLayoutSlider(
             content.transform, 0f, 1f,
             value => MobileSettings.SetVolume(value));
@@ -380,26 +493,12 @@ public class MobilePauseMenu : MonoBehaviour
             content.transform, "SHOW FPS COUNTER (SMALL, TOP LEFT)",
             value => MobileSettings.SetShowFpsHud(value));
 
-        // Back
-        _backButton = CreateLayoutButton(content.transform, "BACK", 34, HideSettings);
-        var backLe = _backButton.GetComponent<LayoutElement>();
+        // Back (also reachable by the pinned CLOSE button above).
+        var backButton = CreateLayoutButton(content.transform, "BACK", 30, HideSettings);
+        var backLe = backButton.GetComponent<LayoutElement>();
         if (backLe != null)
-            backLe.preferredHeight = 88f;
-
-        // Keep the whole stack inside the panel on short landscape screens.
-        // The stack has grown (quality + FPS + render resolution + two
-        // sliders + two toggles + back) and the old fixed 1020-unit content
-        // overflowed the bottom edge of 20:9 phones, hiding the BACK button.
-        // Measure the laid-out stack and shrink it to fit if needed.
-        LayoutRebuilder.ForceRebuildLayoutImmediate(contentRect);
-        RectTransform panelRect = (RectTransform)_settingsPanel.transform;
-        float stackHeight = Mathf.Max(1f, LayoutUtility.GetPreferredHeight(contentRect));
-        float fit = Mathf.Clamp((panelRect.rect.height - 70f) / stackHeight, 0.5f, 1f);
-        contentRect.localScale = new Vector3(fit, fit, 1f);
-        contentRect.anchoredPosition = new Vector2(0f, -24f);
+            backLe.preferredHeight = 76f;
     }
-
-    private Button _backButton;
 
     private void RefreshSettingsValues()
     {
@@ -608,8 +707,8 @@ public class MobilePauseMenu : MonoBehaviour
         var row = new GameObject("ToggleRow", typeof(RectTransform));
         row.transform.SetParent(parent, false);
         var rowLe = row.AddComponent<LayoutElement>();
-        rowLe.preferredHeight = 74f;
-        rowLe.minHeight = 74f;
+        rowLe.preferredHeight = 68f;
+        rowLe.minHeight = 68f;
 
         var toggleGo = new GameObject("Checkbox",
             typeof(RectTransform), typeof(Image), typeof(Toggle));
@@ -619,7 +718,7 @@ public class MobilePauseMenu : MonoBehaviour
         toggleRect.anchorMax = new Vector2(0f, 0.5f);
         toggleRect.pivot = new Vector2(0f, 0.5f);
         toggleRect.anchoredPosition = new Vector2(40f, 0f);
-        toggleRect.sizeDelta = new Vector2(64f, 64f);
+        toggleRect.sizeDelta = new Vector2(58f, 58f);
 
         var backgroundImage = toggleGo.GetComponent<Image>();
         backgroundImage.sprite = WhiteSprite;
@@ -641,12 +740,12 @@ public class MobilePauseMenu : MonoBehaviour
         var labelRect = (RectTransform)labelGo.transform;
         labelRect.anchorMin = new Vector2(0f, 0f);
         labelRect.anchorMax = new Vector2(1f, 1f);
-        labelRect.offsetMin = new Vector2(130f, 0f);
+        labelRect.offsetMin = new Vector2(120f, 0f);
         labelRect.offsetMax = new Vector2(-20f, 0f);
         var labelText = labelGo.GetComponent<Text>();
         labelText.font = GetDefaultFont();
         labelText.text = label;
-        labelText.fontSize = 26;
+        labelText.fontSize = 24;
         labelText.color = SettingsMutedColor;
         labelText.alignment = TextAnchor.MiddleLeft;
         labelText.raycastTarget = false;

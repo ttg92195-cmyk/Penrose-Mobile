@@ -15,6 +15,11 @@ using UnityEngine.UI;
 /// quality preset, target FPS, look sensitivity, audio volume, post
 /// processing toggle and a Back button. Everything is touch-sized and the
 /// values persist via MobileSettings (PlayerPrefs).
+///
+/// The rows are wrapped in a vertical ScrollRect inside Screen.safeArea, so
+/// tall 20:9 landscape phones can scroll smoothly instead of losing the
+/// bottom rows. The CLOSE (X) button is pinned to the panel's top-right
+/// corner, outside the scroll area, and is always visible and easy to tap.
 /// </summary>
 public class HomeMenu : MonoBehaviour
 {
@@ -26,15 +31,6 @@ public class HomeMenu : MonoBehaviour
     [SerializeField] private GameObject settingsScreen;
     public GameObject SettingoN;
     public GameObject SetiingMenu;
-
-    private const float DesignWidth = 1000f;
-
-    /// <summary>Vertical design height used to fit the whole settings stack
-    /// on short landscape screens. The content has grown over time (quality,
-    /// FPS, render resolution, sensitivity, volume, two toggles, back), so
-    /// 1500 was no longer enough - at 1500 the bottom rows drifted off the
-    /// bottom edge on 20:9 phones.</summary>
-    private const float DesignHeight = 1760f;
 
     private static Font _uiFont;
 
@@ -48,6 +44,7 @@ public class HomeMenu : MonoBehaviour
     private Toggle _postProcessingToggle;
     private Toggle _fpsHudToggle;
     private GameObject _settingsContent;
+    private ScrollRect _settingsScroll;
     private bool _building;
 
     // Palette (dark horror menu, amber highlight).
@@ -57,6 +54,7 @@ public class HomeMenu : MonoBehaviour
     private static readonly Color SliderFillColor = new Color(0.78f, 0.48f, 0.10f, 1f);
     private static readonly Color TextColor = new Color(0.92f, 0.90f, 0.86f, 1f);
     private static readonly Color MutedColor = new Color(0.65f, 0.63f, 0.60f, 1f);
+    private static readonly Color CloseColor = new Color(0.22f, 0.22f, 0.25f, 0.98f);
 
     // --------------------------------------------------
     // MENU BUTTONS (wired in the Menu scene, unchanged API)
@@ -84,6 +82,11 @@ public class HomeMenu : MonoBehaviour
         if (settingsScreen != null)
         {
             settingsScreen.SetActive(true);
+
+            // Start at the top of the scroll area on every open.
+            if (_settingsScroll != null)
+                _settingsScroll.verticalNormalizedPosition = 1f;
+
             RefreshValues();
         }
     }
@@ -198,35 +201,27 @@ public class HomeMenu : MonoBehaviour
                 panelImage.raycastTarget = true;
             }
 
-            // Scale the content so the panel fits both small and wide phones.
-            float scale = Mathf.Min(
-                panelRect.rect.width / DesignWidth,
-                panelRect.rect.height / DesignHeight);
-            scale = Mathf.Clamp(scale, 0.18f, 3f);
+            // Everything below lives inside the screen's safe area (notches,
+            // punch holes, gesture bars), expressed in this canvas' units.
+            GameObject safeRoot = new GameObject(
+                "SettingsSafeRoot",
+                typeof(RectTransform),
+                typeof(PenroseMobile.MobileSafeAreaFitter));
+            safeRoot.transform.SetParent(panelRect, false);
+            RectTransform safeRect = (RectTransform)safeRoot.transform;
+            safeRect.anchorMin = Vector2.zero;
+            safeRect.anchorMax = Vector2.one;
+            safeRect.offsetMin = Vector2.zero;
+            safeRect.offsetMax = Vector2.zero;
 
-            _settingsContent = new GameObject("SettingsContent", typeof(RectTransform));
-            RectTransform content = (RectTransform)_settingsContent.transform;
-            content.SetParent(panelRect, false);
-            content.anchorMin = new Vector2(0.5f, 1f);
-            content.anchorMax = new Vector2(0.5f, 1f);
-            content.pivot = new Vector2(0.5f, 1f);
-            content.sizeDelta = new Vector2(DesignWidth, 0f);
-            content.localScale = new Vector3(scale, scale, 1f);
-            content.anchoredPosition = new Vector2(0f, -40f);
+            // Uniform UI size factor: 1.0 on a 1500-unit-wide view, clamped
+            // so rows stay touch-friendly on every phone (the menu canvas
+            // has no CanvasScaler, so units are pixels).
+            float scale = Mathf.Clamp(panelRect.rect.width / 1500f, 0.55f, 1.3f);
 
-            VerticalLayoutGroup layout = _settingsContent.AddComponent<VerticalLayoutGroup>();
-            layout.childAlignment = TextAnchor.UpperCenter;
-            layout.spacing = 26f;
-            layout.padding = new RectOffset(0, 0, 24, 48);
-            layout.childControlWidth = true;
-            layout.childControlHeight = false;
-            layout.childForceExpandWidth = true;
-            layout.childForceExpandHeight = false;
-
-            ContentSizeFitter fitter = _settingsContent.AddComponent<ContentSizeFitter>();
-            fitter.verticalFit = ContentSizeFitter.FitMode.PreferredSize;
-
-            BuildPanelRows(_settingsContent.transform);
+            BuildHeader(safeRect, scale);
+            BuildScrollArea(safeRect, scale);
+            BuildPanelRows(_settingsContent.transform, scale);
             RefreshValues();
         }
         finally
@@ -235,19 +230,166 @@ public class HomeMenu : MonoBehaviour
         }
     }
 
-    private void BuildPanelRows(Transform parent)
+    private void BuildHeader(RectTransform safeRect, float scale)
     {
-        // Title
-        CreateText(parent, "SETTINGS", 64, TextColor, 110f);
-        CreateText(parent, "Make the game fit your phone", 34, MutedColor, 50f);
+        int headerHeight = Mathf.RoundToInt(120f * scale);
+
+        GameObject header = new GameObject("SettingsHeader", typeof(RectTransform));
+        header.transform.SetParent(safeRect, false);
+        RectTransform headerRect = (RectTransform)header.transform;
+        headerRect.anchorMin = new Vector2(0f, 1f);
+        headerRect.anchorMax = new Vector2(1f, 1f);
+        headerRect.pivot = new Vector2(0.5f, 1f);
+        headerRect.anchoredPosition = Vector2.zero;
+        headerRect.sizeDelta = new Vector2(0f, headerHeight);
+
+        int closeSize = Mathf.RoundToInt(104f * scale);
+
+        // Title (left side; the right side stays clear for the close button).
+        GameObject titleGo = new GameObject("Title", typeof(RectTransform), typeof(Text));
+        titleGo.transform.SetParent(header.transform, false);
+        RectTransform titleRect = (RectTransform)titleGo.transform;
+        titleRect.anchorMin = new Vector2(0f, 0f);
+        titleRect.anchorMax = new Vector2(1f, 1f);
+        titleRect.pivot = new Vector2(0.5f, 0.5f);
+        titleRect.offsetMin = new Vector2(Mathf.RoundToInt(36f * scale), 0f);
+        titleRect.offsetMax = new Vector2(-(closeSize + Mathf.RoundToInt(46f * scale)), 0f);
+        Text titleText = titleGo.GetComponent<Text>();
+        titleText.font = UiFont;
+        titleText.text = "SETTINGS";
+        titleText.fontSize = Mathf.RoundToInt(54f * scale);
+        titleText.fontStyle = FontStyle.Bold;
+        titleText.color = TextColor;
+        titleText.alignment = TextAnchor.MiddleLeft;
+        titleText.raycastTarget = false;
+
+        // CLOSE (X) pinned to the panel's top-right corner - never scrolls.
+        GameObject closeGo = new GameObject(
+            "CloseButton", typeof(RectTransform), typeof(Image), typeof(Button));
+        closeGo.transform.SetParent(safeRect, false);
+        RectTransform closeRect = (RectTransform)closeGo.transform;
+        closeRect.anchorMin = new Vector2(1f, 1f);
+        closeRect.anchorMax = new Vector2(1f, 1f);
+        closeRect.pivot = new Vector2(0.5f, 0.5f);
+        float closeOffset = closeSize * 0.5f + Mathf.RoundToInt(30f * scale);
+        closeRect.anchoredPosition = new Vector2(-closeOffset, -closeOffset);
+        closeRect.sizeDelta = new Vector2(closeSize, closeSize);
+
+        Image closeImage = closeGo.GetComponent<Image>();
+        closeImage.sprite = CreateCircleSprite();
+        closeImage.color = CloseColor;
+        closeImage.raycastTarget = true;
+
+        Button closeButton = closeGo.GetComponent<Button>();
+        closeButton.targetGraphic = closeImage;
+        closeButton.onClick.AddListener(CloseSettings);
+
+        GameObject closeLabel = new GameObject("Label", typeof(RectTransform), typeof(Text));
+        closeLabel.transform.SetParent(closeGo.transform, false);
+        RectTransform closeLabelRect = (RectTransform)closeLabel.transform;
+        closeLabelRect.anchorMin = Vector2.zero;
+        closeLabelRect.anchorMax = Vector2.one;
+        closeLabelRect.offsetMin = Vector2.zero;
+        closeLabelRect.offsetMax = Vector2.zero;
+        Text closeText = closeLabel.GetComponent<Text>();
+        closeText.font = UiFont;
+        closeText.text = "X";
+        closeText.fontSize = Mathf.RoundToInt(54f * scale);
+        closeText.fontStyle = FontStyle.Bold;
+        closeText.color = new Color(0.95f, 0.93f, 0.88f, 1f);
+        closeText.alignment = TextAnchor.MiddleCenter;
+        closeText.raycastTarget = false;
+    }
+
+    private void BuildScrollArea(RectTransform safeRect, float scale)
+    {
+        int headerHeight = Mathf.RoundToInt(120f * scale);
+        int sideInset = Mathf.RoundToInt(24f * scale);
+
+        GameObject scrollGo = new GameObject(
+            "SettingsScroll",
+            typeof(RectTransform), typeof(Image), typeof(ScrollRect));
+        scrollGo.transform.SetParent(safeRect, false);
+        RectTransform scrollRect = (RectTransform)scrollGo.transform;
+        scrollRect.anchorMin = Vector2.zero;
+        scrollRect.anchorMax = Vector2.one;
+        scrollRect.pivot = new Vector2(0.5f, 0.5f);
+        scrollRect.offsetMin = new Vector2(sideInset, 0f);
+        scrollRect.offsetMax = new Vector2(-sideInset, -(headerHeight + Mathf.RoundToInt(12f * scale)));
+
+        Image scrollImage = scrollGo.GetComponent<Image>();
+        scrollImage.sprite = WhiteSprite;
+        scrollImage.color = new Color(1f, 1f, 1f, 0.02f);
+        scrollImage.raycastTarget = true; // catches drags on empty space
+
+        _settingsScroll = scrollGo.GetComponent<ScrollRect>();
+        _settingsScroll.horizontal = false;
+        _settingsScroll.vertical = true;
+        _settingsScroll.movementType = ScrollRect.MovementType.Elastic;
+        _settingsScroll.elasticity = 0.08f;
+        _settingsScroll.inertia = true;
+        _settingsScroll.decelerationRate = 0.12f;
+        _settingsScroll.scrollSensitivity = 0f; // touch drag only
+
+        GameObject viewport = new GameObject("Viewport", typeof(RectTransform), typeof(RectMask2D));
+        viewport.transform.SetParent(scrollGo.transform, false);
+        RectTransform viewportRect = (RectTransform)viewport.transform;
+        viewportRect.anchorMin = Vector2.zero;
+        viewportRect.anchorMax = Vector2.one;
+        viewportRect.offsetMin = Vector2.zero;
+        viewportRect.offsetMax = Vector2.zero;
+
+        GameObject content = new GameObject(
+            "SettingsContent",
+            typeof(RectTransform), typeof(VerticalLayoutGroup), typeof(ContentSizeFitter));
+        content.transform.SetParent(viewport.transform, false);
+        RectTransform contentRect = (RectTransform)content.transform;
+        contentRect.anchorMin = new Vector2(0f, 1f);
+        contentRect.anchorMax = new Vector2(1f, 1f);
+        contentRect.pivot = new Vector2(0.5f, 1f);
+        contentRect.offsetMin = Vector2.zero;
+        contentRect.offsetMax = Vector2.zero;
+
+        VerticalLayoutGroup layout = content.GetComponent<VerticalLayoutGroup>();
+        layout.childAlignment = TextAnchor.UpperCenter;
+        layout.spacing = Mathf.RoundToInt(16f * scale);
+        layout.padding = new RectOffset(
+            Mathf.RoundToInt(20f * scale),
+            Mathf.RoundToInt(20f * scale),
+            Mathf.RoundToInt(12f * scale),
+            Mathf.RoundToInt(24f * scale));
+        layout.childControlWidth = true;
+        layout.childControlHeight = false;
+        layout.childForceExpandWidth = true;
+        layout.childForceExpandHeight = false;
+
+        ContentSizeFitter fitter = content.GetComponent<ContentSizeFitter>();
+        fitter.verticalFit = ContentSizeFitter.FitMode.PreferredSize;
+
+        _settingsScroll.viewport = viewportRect;
+        _settingsScroll.content = contentRect;
+
+        _settingsContent = content;
+    }
+
+    private void BuildPanelRows(Transform parent, float scale)
+    {
+        // Subtitle
+        CreateText(parent, "Make the game fit your phone",
+            Mathf.RoundToInt(30f * scale), MutedColor, Mathf.RoundToInt(44f * scale));
 
         // Graphics quality
-        CreateText(parent, "GRAPHICS QUALITY", 38, MutedColor, 56f);
-        _qualityNote = CreateText(parent, "", 30, MutedColor, 42f);
-        HorizontalLayoutGroup qualityRow = CreateRow(parent, 110f);
+        CreateText(parent, "GRAPHICS QUALITY",
+            Mathf.RoundToInt(32f * scale), MutedColor, Mathf.RoundToInt(48f * scale));
+        _qualityNote = CreateText(parent, "",
+            Mathf.RoundToInt(26f * scale), MutedColor, Mathf.RoundToInt(36f * scale));
+        HorizontalLayoutGroup qualityRow = CreateRow(parent, Mathf.RoundToInt(92f * scale));
+
+        int qualityFontSize = Mathf.RoundToInt(36f * scale);
 
         // AUTO = device-based preset (recommended, changes nothing until pressed).
-        _autoQualityButton = CreateButton(qualityRow.transform, "AUTO", 40,
+        _autoQualityButton = CreateButton(qualityRow.transform, "AUTO", qualityFontSize,
+            Mathf.RoundToInt(92f * scale),
             () =>
             {
                 MobileSettings.SetAutoQuality();
@@ -259,7 +401,8 @@ public class HomeMenu : MonoBehaviour
         {
             int level = i;
             string label = qualityNames[i].ToUpperInvariant();
-            _qualityButtons.Add(CreateButton(qualityRow.transform, label, 40,
+            _qualityButtons.Add(CreateButton(qualityRow.transform, label, qualityFontSize,
+                Mathf.RoundToInt(92f * scale),
                 () =>
                 {
                     MobileSettings.SetQualityLevel(level);
@@ -268,13 +411,15 @@ public class HomeMenu : MonoBehaviour
         }
 
         // Frame rate
-        CreateText(parent, "TARGET FRAME RATE", 38, MutedColor, 56f);
-        HorizontalLayoutGroup fpsRow = CreateRow(parent, 110f);
+        CreateText(parent, "TARGET FRAME RATE",
+            Mathf.RoundToInt(32f * scale), MutedColor, Mathf.RoundToInt(48f * scale));
+        HorizontalLayoutGroup fpsRow = CreateRow(parent, Mathf.RoundToInt(92f * scale));
         int[] fpsChoices = { 30, 45, 60 };
         foreach (int fps in fpsChoices)
         {
             int value = fps;
-            _fpsButtons.Add(CreateButton(fpsRow.transform, value + " FPS", 40,
+            _fpsButtons.Add(CreateButton(fpsRow.transform, value + " FPS", qualityFontSize,
+                Mathf.RoundToInt(92f * scale),
                 () =>
                 {
                     MobileSettings.SetTargetFps(value);
@@ -285,15 +430,17 @@ public class HomeMenu : MonoBehaviour
         // Render resolution (native sharpness vs FPS; ScalableBufferManager).
         // 100% renders at the phone's native screen resolution - the old
         // Fixed-DPI 200 setting made everything look like a 240p video.
-        CreateText(parent, "RENDER RESOLUTION", 38, MutedColor, 56f);
-        HorizontalLayoutGroup renderRow = CreateRow(parent, 110f);
+        CreateText(parent, "RENDER RESOLUTION",
+            Mathf.RoundToInt(32f * scale), MutedColor, Mathf.RoundToInt(48f * scale));
+        HorizontalLayoutGroup renderRow = CreateRow(parent, Mathf.RoundToInt(92f * scale));
         float[] renderScales = { 1f, 0.75f, 0.5f };
         string[] renderLabels = { "100% (SHARPEST)", "75%", "50% (FASTEST)" };
         for (int i = 0; i < renderScales.Length; i++)
         {
             float scaleValue = renderScales[i];
             string scaleLabel = renderLabels[i];
-            _renderScaleButtons.Add(CreateButton(renderRow.transform, scaleLabel, 34,
+            _renderScaleButtons.Add(CreateButton(renderRow.transform, scaleLabel,
+                Mathf.RoundToInt(30f * scale), Mathf.RoundToInt(92f * scale),
                 () =>
                 {
                     MobileSettings.SetRenderScale(scaleValue);
@@ -302,27 +449,32 @@ public class HomeMenu : MonoBehaviour
         }
 
         // Look sensitivity
-        CreateText(parent, "LOOK SENSITIVITY", 38, MutedColor, 56f);
+        CreateText(parent, "LOOK SENSITIVITY",
+            Mathf.RoundToInt(32f * scale), MutedColor, Mathf.RoundToInt(48f * scale));
         _sensitivitySlider = CreateSlider(parent, 0.3f, 3f,
-            value => MobileSettings.SetLookSensitivity(value));
+            value => MobileSettings.SetLookSensitivity(value),
+            Mathf.RoundToInt(58f * scale));
 
         // Volume
-        CreateText(parent, "SOUND VOLUME", 38, MutedColor, 56f);
+        CreateText(parent, "SOUND VOLUME",
+            Mathf.RoundToInt(32f * scale), MutedColor, Mathf.RoundToInt(48f * scale));
         _volumeSlider = CreateSlider(parent, 0f, 1f,
-            value => MobileSettings.SetVolume(value));
+            value => MobileSettings.SetVolume(value),
+            Mathf.RoundToInt(58f * scale));
 
         // Post processing (expensive full-screen effects)
         _postProcessingToggle = CreateToggle(parent,
             "POST PROCESSING (TURN OFF FOR MORE FPS)",
-            value => MobileSettings.SetPostProcessing(value));
+            value => MobileSettings.SetPostProcessing(value), scale);
 
         // FPS HUD (small corner counter, off by default)
         _fpsHudToggle = CreateToggle(parent,
             "SHOW FPS COUNTER (SMALL, TOP LEFT)",
-            value => MobileSettings.SetShowFpsHud(value));
+            value => MobileSettings.SetShowFpsHud(value), scale);
 
-        // Back
-        CreateButton(parent, "BACK", 46, 120f, CloseSettings);
+        // Back (also reachable by the pinned CLOSE button above).
+        CreateButton(parent, "BACK", Mathf.RoundToInt(40f * scale),
+            Mathf.RoundToInt(96f * scale), CloseSettings);
     }
 
     private void RefreshValues()
@@ -427,12 +579,6 @@ public class HomeMenu : MonoBehaviour
     }
 
     private Button CreateButton(Transform parent, string label, int fontSize,
-        UnityAction onClick)
-    {
-        return CreateButton(parent, label, fontSize, 100f, onClick);
-    }
-
-    private Button CreateButton(Transform parent, string label, int fontSize,
         float height, UnityAction onClick)
     {
         GameObject go = new GameObject("Btn_" + label,
@@ -464,15 +610,15 @@ public class HomeMenu : MonoBehaviour
     }
 
     private static Slider CreateSlider(Transform parent, float min, float max,
-        UnityAction<float> onValue)
+        UnityAction<float> onValue, float height)
     {
         GameObject go = new GameObject("Slider",
             typeof(RectTransform), typeof(Image), typeof(Slider));
         go.transform.SetParent(parent, false);
 
         LayoutElement le = go.AddComponent<LayoutElement>();
-        le.preferredHeight = 64f;
-        le.minHeight = 64f;
+        le.preferredHeight = height;
+        le.minHeight = height;
 
         Image background = go.GetComponent<Image>();
         background.sprite = WhiteSprite;
@@ -536,17 +682,17 @@ public class HomeMenu : MonoBehaviour
     }
 
     private static Toggle CreateToggle(Transform parent, string label,
-        UnityAction<bool> onValue)
+        UnityAction<bool> onValue, float scale)
     {
-        // Label
-        CreateText(parent, label, 36, MutedColor, 56f);
+        int rowHeight = Mathf.RoundToInt(84f * scale);
+        int checkboxSize = Mathf.RoundToInt(74f * scale);
 
         // Toggle row (checkbox + label)
         GameObject row = new GameObject("ToggleRow", typeof(RectTransform));
         row.transform.SetParent(parent, false);
         LayoutElement rowLe = row.AddComponent<LayoutElement>();
-        rowLe.preferredHeight = 90f;
-        rowLe.minHeight = 90f;
+        rowLe.preferredHeight = rowHeight;
+        rowLe.minHeight = rowHeight;
 
         GameObject toggleGo = new GameObject("Checkbox",
             typeof(RectTransform), typeof(Image), typeof(Toggle));
@@ -555,7 +701,7 @@ public class HomeMenu : MonoBehaviour
         toggleRect.anchorMin = new Vector2(0f, 0.5f);
         toggleRect.anchorMax = new Vector2(0f, 0.5f);
         toggleRect.pivot = new Vector2(0f, 0.5f);
-        toggleRect.sizeDelta = new Vector2(90f, 90f);
+        toggleRect.sizeDelta = new Vector2(checkboxSize, checkboxSize);
 
         Image backgroundImage = toggleGo.GetComponent<Image>();
         backgroundImage.sprite = WhiteSprite;
@@ -572,11 +718,51 @@ public class HomeMenu : MonoBehaviour
         checkImage.color = SliderFillColor;
         checkImage.raycastTarget = false;
 
+        GameObject labelGo = new GameObject("Label", typeof(RectTransform), typeof(Text));
+        labelGo.transform.SetParent(row.transform, false);
+        RectTransform labelRect = (RectTransform)labelGo.transform;
+        labelRect.anchorMin = new Vector2(0f, 0f);
+        labelRect.anchorMax = new Vector2(1f, 1f);
+        labelRect.offsetMin = new Vector2(checkboxSize + Mathf.RoundToInt(30f * scale), 0f);
+        labelRect.offsetMax = new Vector2(-Mathf.RoundToInt(16f * scale), 0f);
+        Text labelText = labelGo.GetComponent<Text>();
+        labelText.font = UiFont;
+        labelText.text = label;
+        labelText.fontSize = Mathf.RoundToInt(30f * scale);
+        labelText.color = MutedColor;
+        labelText.alignment = TextAnchor.MiddleLeft;
+        labelText.raycastTarget = false;
+
         Toggle toggle = toggleGo.GetComponent<Toggle>();
         toggle.targetGraphic = backgroundImage;
         toggle.graphic = checkImage;
         toggle.onValueChanged.AddListener(onValue);
 
         return toggle;
+    }
+
+    private static Sprite CreateCircleSprite(int size = 128)
+    {
+        Texture2D tex = new Texture2D(size, size, TextureFormat.RGBA32, false);
+        float half = size * 0.5f;
+        Color32[] px = new Color32[size * size];
+
+        for (int y = 0; y < size; y++)
+        {
+            for (int x = 0; x < size; x++)
+            {
+                float dx = x + 0.5f - half;
+                float dy = y + 0.5f - half;
+                float distance = Mathf.Sqrt(dx * dx + dy * dy);
+                float alpha = Mathf.Clamp01(half - 1.5f - distance);
+                px[y * size + x] = new Color32(255, 255, 255, (byte)(alpha * 255f));
+            }
+        }
+
+        tex.SetPixels32(px);
+        tex.filterMode = FilterMode.Bilinear;
+        tex.Apply(false, true);
+        return Sprite.Create(tex, new Rect(0f, 0f, size, size), new Vector2(0.5f, 0.5f), 100f, 0,
+            SpriteMeshType.FullRect);
     }
 }

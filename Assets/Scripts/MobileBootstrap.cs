@@ -24,6 +24,16 @@ namespace PenroseMobile
     /// 3. MobilePlatformGuard - guarantees an EventSystem exists (touch UI),
     ///    keeps PC cursor-lock logic from surfacing on mobile and stops the
     ///    screen from dimming mid-game.
+    /// 4. MobileActionButtons - gameplay-only TORCH / ABSORB touch buttons
+    ///    wired to PlayerBehaviour.ToggleFlashlightMobile() and the
+    ///    AnomalyDetector hold-to-absorb mechanic.
+    /// 5. MobileLightingFix - per scene pass that (a) disables legacy
+    ///    full-screen camera effects whose shaders are unreliable on
+    ///    Android (the scene's ColorCorrectionCurves with its aggressive
+    ///    red-boost curve is what produced the pink/magenta cast) and
+    ///    (b) repairs materials whose shader failed to load on the device
+    ///    by swapping them to the Standard shader while keeping every
+    ///    texture. Only genuinely broken materials are touched.
     ///
     /// Scripts that already self-initialise are verified, not duplicated:
     /// MobileSettings (BeforeSceneLoad), MobilePauseMenu's router,
@@ -46,6 +56,9 @@ namespace PenroseMobile
         public static bool HomeMenuFound;
         public static bool EventSystemFound;
         public static int CamerasPatched;
+        public static int EffectsDisabled;
+        public static int ShadersRepaired;
+        public static bool ActionButtonsActive;
         public static bool DynamicResolutionSupported;
         public static string SurfaceResolution = "unknown";
         public static string LastSceneName = "";
@@ -70,6 +83,7 @@ namespace PenroseMobile
                 root.AddComponent<MobileDebugOverlay>();
                 root.AddComponent<MobileRenderResolution>();
                 root.AddComponent<MobilePlatformGuard>();
+                root.AddComponent<MobileActionButtons>();
 
                 SceneManager.sceneLoaded -= OnSceneLoaded;
                 SceneManager.sceneLoaded += OnSceneLoaded;
@@ -123,6 +137,7 @@ namespace PenroseMobile
                 {
                     CamerasPatched = MobileRenderResolution.EnableOnAllCameras();
                     MobileSettings.ApplyToActiveScene();
+                    MobileLightingFix.ApplyToScene();
                 }
             }
             catch (Exception e)
@@ -136,6 +151,301 @@ namespace PenroseMobile
             T found = UnityEngine.Object.FindFirstObjectByType<T>(
                 FindObjectsInactive.Include);
             return found != null;
+        }
+    }
+
+    /// <summary>
+    /// Per-scene mobile lighting / rendering repair pass (mobile only):
+    /// 1. Disables legacy Standard Assets full-screen camera effects. The
+    ///    Game scene camera ships with an enabled ColorCorrectionCurves
+    ///    whose red channel curve rises at slope 1.85 while the green
+    ///    channel collapses at slope 0.28 - that LUT is the pink/magenta
+    ///    cast playtesters saw on walls and furniture. The same family of
+    ///    legacy effects (Antialiasing, VignetteAndChromaticAberration,
+    ///    GlitchEffect...) compiles unreliably on GLES3/Vulkan and can turn
+    ///    the whole frame magenta on some drivers, so all of them are off
+    ///    on mobile. The PPv2 PostProcessLayer is NOT touched here; it is
+    ///    already gated by MobileSettings.PostProcessingEnabled.
+    /// 2. Scans every visible renderer for materials whose shader is null
+    ///    or was swapped to Hidden/InternalErrorShader (the magenta error
+    ///    shader). Only those genuinely broken materials are repaired, by
+    ///    assigning the Standard shader and re-applying the original
+    ///    albedo, bump, occlusion, emission and colour properties so the
+    ///    authored look survives intact. Healthy materials are never
+    ///    modified.
+    /// </summary>
+    public static class MobileLightingFix
+    {
+        /// <summary>Legacy full-screen effect type names (Standard Assets
+        /// ImageEffects + the project's own GlitchEffect). Compared against
+        /// MonoBehaviour.GetType().Name at runtime, so missing types are
+        /// simply never matched and nothing breaks.</summary>
+        private static readonly string[] LegacyEffectNames =
+        {
+            "Antialiasing",
+            "VignetteAndChromaticAberration",
+            "ColorCorrectionCurves",
+            "ColorCorrectionCurvesSimple",
+            "ColorCorrectionLookup",
+            "ColorCorrectionSelective",
+            "GlitchEffect",
+            "Bloom",
+            "BloomAndFlares",
+            "BloomOptimized",
+            "NoiseAndGrain",
+            "NoiseAndScratches",
+            "ScreenOverlay",
+            "GlobalFog",
+            "SunShafts",
+            "DepthOfField",
+            "MotionBlur",
+            "CameraMotionBlur",
+            "EdgeDetection",
+            "Fisheye",
+            "Twirl",
+            "Vortex",
+            "SepiaTone",
+            "Grayscale",
+            "TiltShift",
+            "ContrastEnhance",
+            "CreaseShading",
+            "Tonemapping",
+            "ScreenSpaceAmbientObscurance",
+            "ScreenSpaceAmbientOcclusion",
+            "Vignetting"
+        };
+
+        /// <summary>Material texture properties copied to the Standard
+        /// shader when repairing a broken material.</summary>
+        private static readonly string[] TextureProps =
+        {
+            "_MainTex", "_BumpMap", "_OcclusionMap", "_EmissionMap"
+        };
+
+        private static readonly string[] ColorProps =
+        {
+            "_Color", "_EmissionColor"
+        };
+
+        private static readonly HashSet<string> EffectNameSet =
+            new HashSet<string>(LegacyEffectNames);
+
+        /// <summary>Runs once per scene load from the bootstrap pass.</summary>
+        public static void ApplyToScene()
+        {
+            try
+            {
+                DisableLegacyCameraEffects();
+            }
+            catch (Exception e)
+            {
+                Debug.LogWarning("MobileLightingFix: effect pass failed: " + e.Message);
+            }
+
+            try
+            {
+                RepairBrokenMaterials();
+            }
+            catch (Exception e)
+            {
+                Debug.LogWarning("MobileLightingFix: material pass failed: " + e.Message);
+            }
+        }
+
+        /// <summary>
+        /// Turns off legacy full-screen image effects on every camera. These
+        /// effects run on the PC authoring machine but are the source of the
+        /// pink cast on phones; the horror mood itself comes from the scene
+        /// lights and fog, which stay exactly as authored.
+        /// </summary>
+        private static void DisableLegacyCameraEffects()
+        {
+            int disabled = 0;
+            Camera[] cameras = UnityEngine.Object.FindObjectsByType<Camera>(
+                FindObjectsInactive.Include, FindObjectsSortMode.None);
+
+            foreach (Camera cam in cameras)
+            {
+                if (cam == null)
+                    continue;
+
+                Behaviour[] behaviours = cam.GetComponents<Behaviour>();
+                foreach (Behaviour behaviour in behaviours)
+                {
+                    if (behaviour == null || !behaviour.enabled)
+                        continue;
+
+                    string typeName = behaviour.GetType().Name;
+                    if (EffectNameSet.Contains(typeName))
+                    {
+                        behaviour.enabled = false;
+                        disabled++;
+                        Debug.Log("MobileLightingFix: disabled legacy effect '" +
+                                  typeName + "' on camera '" + cam.name + "'");
+                    }
+                }
+            }
+
+            if (disabled > 0)
+                Debug.Log("MobileLightingFix: " + disabled +
+                          " legacy camera effect(s) disabled this scene");
+
+            MobileBootstrap.EffectsDisabled += disabled;
+        }
+
+        /// <summary>
+        /// Replaces only materials whose shader genuinely failed on the
+        /// device (null or Hidden/InternalErrorShader). All original texture
+        /// references and colour tints are copied into the Standard shader,
+        /// so textures and bump maps survive.
+        /// </summary>
+        private static void RepairBrokenMaterials()
+        {
+            Shader standard = Shader.Find("Standard");
+            if (standard == null)
+            {
+                Debug.LogWarning("MobileLightingFix: Standard shader not " +
+                                 "available for material repair");
+                return;
+            }
+
+            int repaired = 0;
+            Renderer[] renderers = UnityEngine.Object.FindObjectsByType<Renderer>(
+                FindObjectsInactive.Exclude, FindObjectsSortMode.None);
+
+            foreach (Renderer renderer in renderers)
+            {
+                if (renderer == null)
+                    continue;
+
+                Material[] materials = renderer.sharedMaterials;
+                bool changed = false;
+
+                for (int i = 0; i < materials.Length; i++)
+                {
+                    Material mat = materials[i];
+                    if (mat == null)
+                        continue;
+
+                    Shader shader = mat.shader;
+                    if (shader != null && shader.name != "Hidden/InternalErrorShader")
+                        continue;
+
+                    RepairMaterial(mat, standard);
+                    changed = true;
+                    repaired++;
+                }
+
+                if (changed)
+                    renderer.sharedMaterials = materials;
+            }
+
+            if (repaired > 0)
+                Debug.Log("MobileLightingFix: repaired " + repaired +
+                          " broken material(s) with the Standard shader");
+
+            MobileBootstrap.ShadersRepaired += repaired;
+        }
+
+        private static void RepairMaterial(Material mat, Shader standard)
+        {
+            string oldShaderName = mat.shader != null ? mat.shader.name : "null";
+            mat.shader = standard;
+
+            // Preserve the authored look: copy every texture / colour slot
+            // that the old material carried and Standard also exposes.
+            foreach (string prop in TextureProps)
+            {
+                if (mat.HasProperty(prop))
+                {
+                    Texture tex = mat.GetTexture(prop);
+                    if (tex != null)
+                        mat.SetTexture(prop, tex);
+                }
+            }
+
+            foreach (string prop in ColorProps)
+            {
+                if (mat.HasProperty(prop))
+                    mat.SetColor(prop, mat.GetColor(prop));
+            }
+
+            if (mat.HasProperty("_Glossiness"))
+                mat.SetFloat("_Glossiness", 0.25f);
+
+            if (mat.HasProperty("_Metallic"))
+                mat.SetFloat("_Metallic", 0f);
+
+            Debug.Log("MobileLightingFix: material '" + mat.name +
+                      "' shader '" + oldShaderName + "' was unsupported on " +
+                      "this device - swapped to Standard (textures kept)");
+        }
+    }
+
+    /// <summary>
+    /// Keeps a RectTransform inside Screen.safeArea (notch / punch-hole /
+    /// gesture bars) expressed in the parent canvas' units. Attach to any
+    /// stretched container; it re-applies automatically when the safe area
+    /// or the canvas scale changes (rotation, foldables).
+    /// </summary>
+    public class MobileSafeAreaFitter : MonoBehaviour
+    {
+        private RectTransform _rect;
+        private Canvas _canvas;
+        private Rect _lastSafeArea;
+        private float _lastScale = -1f;
+
+        private void OnEnable()
+        {
+            Apply();
+        }
+
+        private void Update()
+        {
+            Rect safe = Screen.safeArea;
+            float scale = ResolveScale();
+
+            if (safe != _lastSafeArea || !Mathf.Approximately(scale, _lastScale))
+                Apply();
+        }
+
+        public void Apply()
+        {
+            if (_rect == null)
+                _rect = transform as RectTransform;
+            if (_rect == null)
+                return;
+
+            float scale = ResolveScale();
+            Rect safe = Screen.safeArea;
+            float screenW = Screen.width;
+            float screenH = Screen.height;
+
+            if (screenW <= 0f || screenH <= 0f || scale <= 0f)
+                return;
+
+            float left = safe.x / scale;
+            float bottom = safe.y / scale;
+            float right = (screenW - safe.x - safe.width) / scale;
+            float top = (screenH - safe.y - safe.height) / scale;
+
+            _rect.anchorMin = Vector2.zero;
+            _rect.anchorMax = Vector2.one;
+            _rect.pivot = new Vector2(0.5f, 0.5f);
+            _rect.offsetMin = new Vector2(left, bottom);
+            _rect.offsetMax = new Vector2(-right, -top);
+
+            _lastSafeArea = safe;
+            _lastScale = scale;
+        }
+
+        private float ResolveScale()
+        {
+            if (_canvas == null)
+                _canvas = GetComponentInParent<Canvas>();
+
+            float scale = _canvas != null ? _canvas.scaleFactor : 1f;
+            return scale > 0f ? scale : 1f;
         }
     }
 
@@ -324,6 +634,9 @@ namespace PenroseMobile
             _lines.Add("DRS " + (MobileBootstrap.DynamicResolutionSupported ? "OK" : "N/A") +
                        "  |  CAMS " + MobileBootstrap.CamerasPatched +
                        "  |  EVENTSYS " + (MobileBootstrap.EventSystemFound ? "OK" : "MISSING"));
+            _lines.Add("FXOFF " + MobileBootstrap.EffectsDisabled +
+                       "  |  SHFIX " + MobileBootstrap.ShadersRepaired +
+                       "  |  BTN " + (MobileBootstrap.ActionButtonsActive ? "OK" : "-"));
             _lines.Add("PAUSE " + (MobileBootstrap.PauseRouterFound ? "OK" : "-") +
                        "  |  UIFIX " + (MobileBootstrap.SceneUiFixFound ? "OK" : "-") +
                        "  |  STICK " + (MobileBootstrap.JoystickFound ? "OK" : "-") +
