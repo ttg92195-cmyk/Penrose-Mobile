@@ -47,6 +47,7 @@ public class MobilePauseMenu : MonoBehaviour
     private Slider _sensitivitySlider;
     private Slider _volumeSlider;
     private Toggle _postProcessingToggle;
+    private Toggle _fpsHudToggle;
     private Button _autoQualityButton;
     private Text _qualityNote;
 
@@ -352,6 +353,11 @@ public class MobilePauseMenu : MonoBehaviour
             content.transform, "POST PROCESSING (OFF = MORE FPS)",
             value => MobileSettings.SetPostProcessing(value));
 
+        // FPS HUD (small corner counter, off by default)
+        _fpsHudToggle = CreateLayoutToggle(
+            content.transform, "SHOW FPS COUNTER (SMALL, TOP LEFT)",
+            value => MobileSettings.SetShowFpsHud(value));
+
         // Back
         _backButton = CreateLayoutButton(content.transform, "BACK", 34, HideSettings);
         var backLe = _backButton.GetComponent<LayoutElement>();
@@ -392,6 +398,9 @@ public class MobilePauseMenu : MonoBehaviour
 
         if (_postProcessingToggle != null)
             _postProcessingToggle.SetIsOnWithoutNotify(MobileSettings.PostProcessingEnabled);
+
+        if (_fpsHudToggle != null)
+            _fpsHudToggle.SetIsOnWithoutNotify(MobileSettings.ShowFpsHud);
     }
 
     private static void SetSettingsButtonSelected(Button button, bool selected)
