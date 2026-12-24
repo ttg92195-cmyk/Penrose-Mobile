@@ -27,6 +27,7 @@ public static class MobileSettings
     private const string KeyPostProcessing = Prefix + "postProcessing";
     private const string KeyQualityMode = Prefix + "qualityMode";   // 0 = auto, 1 = manual
     private const string KeyShowFps = Prefix + "showFpsHud";
+    private const string KeyRenderScale = Prefix + "renderScale";
 
     /// <summary>Raised after any setting changes (UI can refresh).</summary>
     public static event Action Changed;
@@ -44,6 +45,14 @@ public static class MobileSettings
     /// play keeps the screen clean; toggle lives in the Settings panel.</summary>
     public static bool ShowFpsHud { get; private set; } = false;
 
+    /// <summary>Dynamic render resolution factor (0.3..1.0). 1.0 renders at
+    /// the native screen resolution; lower values trade sharpness for FPS
+    /// via ScalableBufferManager. Replaces the old Fixed-DPI 200 project
+    /// setting that made every phone render at roughly half resolution
+    /// (the "240p" blur reported by playtesters). Stored as 0 while unset;
+    /// the first AUTO quality apply then picks the device-tier default.</summary>
+    public static float RenderScale { get; private set; } = 0f;
+
     /// <summary>Device tier from the last auto detection (for UI display).</summary>
     public static DeviceTier DetectedTier { get; private set; } = DeviceTier.Medium;
 
@@ -53,6 +62,7 @@ public static class MobileSettings
         LookSensitivity = PlayerPrefs.GetFloat(KeySensitivity, 1f);
         Volume = PlayerPrefs.GetFloat(KeyVolume, 1f);
         ShowFpsHud = PlayerPrefs.GetInt(KeyShowFps, 0) == 1;
+        RenderScale = PlayerPrefs.GetFloat(KeyRenderScale, 0f);
 
         // Fresh install -> AUTO (device-based). A quality choice saved by an
         // older build without a mode key counts as manual.
@@ -75,6 +85,11 @@ public static class MobileSettings
                 KeyPostProcessing, Application.isMobilePlatform ? 0 : 1) == 1;
 
             ApplyGlobal();
+
+            // Manual quality with no saved render scale (old install): go
+            // native rather than staying unset.
+            if (RenderScale <= 0.01f)
+                RenderScale = 1f;
         }
 
         SceneManager.sceneLoaded -= OnSceneLoaded;
@@ -103,10 +118,13 @@ public static class MobileSettings
         }
     }
 
-    /// <summary>Per-scene settings (currently: post-processing toggle).</summary>
+    /// <summary>Per-scene settings (post-processing toggle + render scale;
+    /// re-applied on every scene load because some Android drivers reset
+    /// the scalable buffers when the render surface is recreated).</summary>
     public static void ApplyToActiveScene()
     {
         ApplyPostProcessing();
+        ApplyRenderScale();
     }
 
     private static void ApplyPostProcessing()
@@ -150,6 +168,15 @@ public static class MobileSettings
         QualityLevel = MobileDeviceTier.QualityLevelFor(DetectedTier);
         TargetFps = MobileDeviceTier.TargetFpsFor(DetectedTier);
         PostProcessingEnabled = MobileDeviceTier.PostProcessingFor(DetectedTier);
+
+        // First launch only: pick the render resolution from the device tier
+        // (weak phone -> 50%, mid -> 75%, strong -> native). Later launches
+        // keep the player's own choice made in Settings.
+        if (RenderScale <= 0.01f)
+        {
+            RenderScale = MobileDeviceTier.RenderScaleFor(DetectedTier);
+            PlayerPrefs.SetFloat(KeyRenderScale, RenderScale);
+        }
 
         PlayerPrefs.SetInt(KeyQualityMode, 0);
         PlayerPrefs.SetInt(KeyQuality, QualityLevel);
@@ -232,6 +259,33 @@ public static class MobileSettings
         PlayerPrefs.SetInt(KeyShowFps, enabled ? 1 : 0);
         PlayerPrefs.Save();
         Changed?.Invoke();
+    }
+
+    /// <summary>Render resolution choice from the Settings panel. Independent
+    /// of the AUTO quality bundle: once the player picks a value it persists
+    /// across launches exactly like look sensitivity and volume.</summary>
+    public static void SetRenderScale(float scale)
+    {
+        RenderScale = Mathf.Clamp(scale, 0.3f, 1f);
+        ApplyRenderScale();
+        PlayerPrefs.SetFloat(KeyRenderScale, RenderScale);
+        PlayerPrefs.Save();
+        Changed?.Invoke();
+    }
+
+    private static void ApplyRenderScale()
+    {
+        if (RenderScale <= 0.01f)
+            return;
+
+        try
+        {
+            ScalableBufferManager.ResizeBuffers(RenderScale, RenderScale);
+        }
+        catch (Exception e)
+        {
+            Debug.LogWarning("MobileSettings: render scale failed: " + e.Message);
+        }
     }
 
     // --------------------------------------------------
