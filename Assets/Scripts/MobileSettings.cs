@@ -26,6 +26,7 @@ public static class MobileSettings
     private const string KeyQuality = Prefix + "qualityLevel";
     private const string KeyPostProcessing = Prefix + "postProcessing";
     private const string KeyQualityMode = Prefix + "qualityMode";   // 0 = auto, 1 = manual
+    private const string KeyShowFps = Prefix + "showFpsHud";
 
     /// <summary>Raised after any setting changes (UI can refresh).</summary>
     public static event Action Changed;
@@ -39,6 +40,10 @@ public static class MobileSettings
     /// <summary>True while the graphics bundle follows the device tier.</summary>
     public static bool IsAutoQuality { get; private set; } = true;
 
+    /// <summary>Small FPS corner HUD (FPSCounter) - off by default so normal
+    /// play keeps the screen clean; toggle lives in the Settings panel.</summary>
+    public static bool ShowFpsHud { get; private set; } = false;
+
     /// <summary>Device tier from the last auto detection (for UI display).</summary>
     public static DeviceTier DetectedTier { get; private set; } = DeviceTier.Medium;
 
@@ -47,6 +52,7 @@ public static class MobileSettings
     {
         LookSensitivity = PlayerPrefs.GetFloat(KeySensitivity, 1f);
         Volume = PlayerPrefs.GetFloat(KeyVolume, 1f);
+        ShowFpsHud = PlayerPrefs.GetInt(KeyShowFps, 0) == 1;
 
         // Fresh install -> AUTO (device-based). A quality choice saved by an
         // older build without a mode key counts as manual.
@@ -218,6 +224,14 @@ public static class MobileSettings
     {
         IsAutoQuality = false;
         PlayerPrefs.SetInt(KeyQualityMode, 1);
+    }
+
+    public static void SetShowFpsHud(bool enabled)
+    {
+        ShowFpsHud = enabled;
+        PlayerPrefs.SetInt(KeyShowFps, enabled ? 1 : 0);
+        PlayerPrefs.Save();
+        Changed?.Invoke();
     }
 
     // --------------------------------------------------
