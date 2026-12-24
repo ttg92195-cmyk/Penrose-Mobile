@@ -251,7 +251,7 @@ public class MobileSceneUiFix : MonoBehaviour
         if (_frameRect == null || _canvasRect == null || _authoredSize.x <= 0f)
             return;
 
-        Vector2 canvasSize = _canvasRect.rect;
+        Rect canvasSize = _canvasRect.rect;
         if (canvasSize.x <= 0f || canvasSize.y <= 0f)
             return;
 
