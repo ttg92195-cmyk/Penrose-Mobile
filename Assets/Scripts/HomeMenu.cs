@@ -109,6 +109,76 @@ public class HomeMenu : MonoBehaviour
     }
 
     // --------------------------------------------------
+    // MIT LICENSE CREDIT (bottom of the main menu)
+    // --------------------------------------------------
+
+    /// <summary>Required attribution for the MIT-licensed original PC game.
+    /// Built once at scene start so it exists on every launch, pinned to
+    /// the bottom-centre of the safe area, and never blocks touches.</summary>
+    private void Start()
+    {
+        BuildMenuCredit();
+    }
+
+    private void BuildMenuCredit()
+    {
+        try
+        {
+            Canvas canvas = GetComponentInParent<Canvas>();
+            if (canvas == null)
+                canvas = Object.FindFirstObjectByType<Canvas>(
+                    FindObjectsInactive.Exclude);
+
+            if (canvas == null)
+                return;
+
+            // Safe-area container so the credit clears notches, punch
+            // holes and gesture bars on every phone.
+            GameObject safeRoot = new GameObject(
+                "MenuCreditSafeRoot",
+                typeof(RectTransform),
+                typeof(PenroseMobile.MobileSafeAreaFitter));
+            safeRoot.transform.SetParent(canvas.transform, false);
+            RectTransform safeRect = (RectTransform)safeRoot.transform;
+            safeRect.anchorMin = Vector2.zero;
+            safeRect.anchorMax = Vector2.one;
+            safeRect.offsetMin = Vector2.zero;
+            safeRect.offsetMax = Vector2.zero;
+
+            float scale = Mathf.Clamp(
+                safeRect.rect.width / 1500f, 0.55f, 1.3f);
+
+            GameObject creditGo = new GameObject(
+                "MenuLicenseCredit", typeof(RectTransform), typeof(Text));
+            creditGo.transform.SetParent(safeRoot.transform, false);
+            RectTransform creditRect = (RectTransform)creditGo.transform;
+            creditRect.anchorMin = new Vector2(0f, 0f);
+            creditRect.anchorMax = new Vector2(1f, 0f);
+            creditRect.pivot = new Vector2(0.5f, 0f);
+            creditRect.anchoredPosition = new Vector2(
+                0f, Mathf.RoundToInt(10f * scale));
+            creditRect.sizeDelta = new Vector2(
+                0f, Mathf.RoundToInt(44f * scale));
+
+            Text credit = creditGo.GetComponent<Text>();
+            credit.font = UiFont;
+            credit.text = "Original PC Game \u00A9 2026 Adhish Gupta " +
+                          "(Insanity Protocol) \u2014 MIT License";
+            credit.fontSize = Mathf.RoundToInt(26f * scale);
+            credit.fontStyle = FontStyle.Italic;
+            credit.color = new Color(0.78f, 0.76f, 0.72f, 0.62f);
+            credit.alignment = TextAnchor.LowerCenter;
+            credit.horizontalOverflow = HorizontalWrapMode.Wrap;
+            credit.verticalOverflow = VerticalWrapMode.Overflow;
+            credit.raycastTarget = false;
+        }
+        catch (System.Exception e)
+        {
+            Debug.LogWarning("HomeMenu: license credit failed: " + e.Message);
+        }
+    }
+
+    // --------------------------------------------------
     // RUNTIME SETTINGS PANEL
     // --------------------------------------------------
 

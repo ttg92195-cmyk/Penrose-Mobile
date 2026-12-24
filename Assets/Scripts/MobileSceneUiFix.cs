@@ -10,12 +10,20 @@ using UnityEngine.UI;
 ///
 /// Fix #1 (this commit) - the Game scene "CameraRenderer" UI. That object is
 /// a 1097.9 x 1080 camera-viewfinder frame (REC dot, battery icon and corner
-/// brackets) authored at the 1920x1080 reference resolution. On 16:9/20:9
-/// phones the CanvasScaler (match 0.5) makes the live canvas SHORTER than
-/// 1080 units, so the frame is taller than the screen: its corner brackets
-/// and REC/battery icons end up cut off at the screen edges. This script
-/// keeps the frame proportionally fitted inside the live canvas with
-/// comfortable margins, re-evaluated whenever the canvas size changes.
+/// brackets) authored at the 1920x1080 reference resolution and pre-scaled
+/// 1.79x so its visible bracket band spans the whole PC screen. The Image
+/// draws its 1920x1080 sprite letterboxed (preserveAspect) inside that
+/// rect, so the VISIBLE band is 1097.9 x ~618 canvas units at scale 1 -
+/// fitting the raw rect instead of the band is what produced the wrong
+/// size before. This script now:
+/// 1. measures the actual visible band (rect intersected with the sprite
+///    aspect),
+/// 2. fits that band uniformly (never stretched) inside Screen.safeArea
+///    with comfortable margins, so punch-holes / notches / gesture bars
+///    can no longer cut the brackets off, capped at the authored 1.79x
+///    PC scale, and
+/// 3. recentres the band on the safe area, re-evaluated whenever the
+///    canvas size, safe area or canvas scale changes.
 ///
 /// Fix #2 (second commit) - Menu scene text clipping. The menu was authored
 /// at 16:9; with CanvasScaler match 0.5 the live canvas is shorter than the
@@ -31,11 +39,16 @@ using UnityEngine.UI;
 /// </summary>
 public class MobileSceneUiFix : MonoBehaviour
 {
-    /// <summary>Portion of the live canvas height the viewfinder may use.</summary>
-    private const float FrameHeightRatio = 0.88f;
+    /// <summary>Portion of the safe-area height the viewfinder band may use.</summary>
+    private const float FrameHeightRatio = 0.90f;
 
-    /// <summary>Portion of the live canvas width the viewfinder may use.</summary>
-    private const float FrameWidthRatio = 0.94f;
+    /// <summary>Portion of the safe-area width the viewfinder band may use.</summary>
+    private const float FrameWidthRatio = 0.96f;
+
+    /// <summary>Upper bound for the viewfinder scale - the authored PC scale
+    /// (the scene pre-scales the frame 1.79x), so mobile never exceeds the
+    /// original author's intent.</summary>
+    private const float MaxFrameScale = 1.79f;
 
     /// <summary>Minimum gap between contained texts and the screen edge.</summary>
     private const float TextMargin = 60f;
@@ -51,8 +64,18 @@ public class MobileSceneUiFix : MonoBehaviour
 
     private RectTransform _frameRect;
     private RectTransform _canvasRect;
+    private Canvas _canvas;
     private Vector2 _authoredSize = Vector2.zero;
+
+    /// <summary>Size of the VISIBLE sprite band (preserveAspect letterbox
+    /// applied) at frame scale 1 - this is what has to fit the safe area.</summary>
+    private Vector2 _authoredBandSize = Vector2.zero;
+
     private float _appliedScale = -1f;
+    private Rect _lastSafeArea = new Rect(-1f, -1f, -1f, -1f);
+    private float _lastScaleFactor = -1f;
+    private float _lastCanvasWidth = -1f;
+    private float _lastCanvasHeight = -1f;
 
     private readonly List<TextMeshProUGUI> _containedTexts =
         new List<TextMeshProUGUI>();
@@ -91,15 +114,53 @@ public class MobileSceneUiFix : MonoBehaviour
         {
             Canvas canvas = _frameRect.GetComponentInParent<Canvas>();
             if (canvas != null)
+            {
+                _canvas = canvas;
                 _canvasRect = canvas.GetComponent<RectTransform>();
+            }
 
             // rect.size is the authored (scale-independent) size of the frame.
             _authoredSize = _frameRect.rect.size;
+            _authoredBandSize = ComputeVisibleBandSize();
         }
 
         ApplyMenuCanvasMatch();
         CollectContainedTexts();
         StartCoroutine(FixContainedTextsNextFrame());
+    }
+
+    /// <summary>
+    /// The viewfinder Image draws its 1920x1080 sprite letterboxed inside
+    /// the 1097.9 x 1080 frame rect (Image.preserveAspect), so the visible
+    /// bracket band is narrower than the rect: at scale 1 it is 1097.9
+    /// units wide and only ~618 units tall. Fitting the raw rect instead
+    /// of this band makes the on-screen brackets far too small or too
+    /// large depending on the phone. Falls back to the raw rect size when
+    /// no sprite information is available.
+    /// </summary>
+    private Vector2 ComputeVisibleBandSize()
+    {
+        if (_authoredSize.x <= 0f || _authoredSize.y <= 0f)
+            return Vector2.zero;
+
+        Image frameImage = _frameRect.GetComponent<Image>();
+        if (frameImage == null || frameImage.sprite == null)
+            return _authoredSize;
+
+        Rect spriteRect = frameImage.sprite.rect;
+        if (spriteRect.height <= 0f || spriteRect.width <= 0f)
+            return _authoredSize;
+
+        float spriteAspect = spriteRect.width / spriteRect.height;
+        if (spriteAspect <= 0f)
+            return _authoredSize;
+
+        // preserveAspect fit: the sprite is scaled to fit INSIDE the rect
+        // while keeping its own aspect ratio.
+        float bandWidth = Mathf.Min(_authoredSize.x, _authoredSize.y * spriteAspect);
+        float bandHeight = bandWidth / spriteAspect;
+
+        return new Vector2(bandWidth, bandHeight);
     }
 
     // --------------------------------------------------
@@ -248,25 +309,63 @@ public class MobileSceneUiFix : MonoBehaviour
 
     private void LateUpdate()
     {
-        if (_frameRect == null || _canvasRect == null || _authoredSize.x <= 0f)
+        if (_frameRect == null || _canvasRect == null || _canvas == null ||
+            _authoredBandSize.x <= 0f || _authoredBandSize.y <= 0f)
             return;
 
         Rect canvasSize = _canvasRect.rect;
         if (canvasSize.x <= 0f || canvasSize.y <= 0f)
             return;
 
-        // Uniform scale keeps the frame's proportions and the child battery
-        // slider aligned with its edges. Never scale up beyond the authored
-        // size - only shrink when the screen is too small for it.
-        float scale = Mathf.Min(
-            canvasSize.y * FrameHeightRatio / Mathf.Max(1f, _authoredSize.y),
-            canvasSize.x * FrameWidthRatio / Mathf.Max(1f, _authoredSize.x));
-        scale = Mathf.Min(scale, 1f);
+        float scaleFactor = _canvas.scaleFactor;
+        if (scaleFactor <= 0f)
+            scaleFactor = 1f;
 
-        if (Mathf.Abs(scale - _appliedScale) > 0.001f)
-        {
-            _appliedScale = scale;
-            _frameRect.localScale = new Vector3(scale, scale, 1f);
-        }
+        Rect safe = Screen.safeArea;
+        float screenW = Screen.width;
+        float screenH = Screen.height;
+        if (screenW <= 0f || screenH <= 0f)
+            return;
+
+        // Safe area expressed in this canvas' units.
+        float left = safe.x / scaleFactor;
+        float bottom = safe.y / scaleFactor;
+        float right = (screenW - safe.x - safe.width) / scaleFactor;
+        float top = (screenH - safe.y - safe.height) / scaleFactor;
+
+        float safeWidth = Mathf.Max(1f, canvasSize.x - left - right);
+        float safeHeight = Mathf.Max(1f, canvasSize.y - top - bottom);
+
+        // Uniform scale only - the viewfinder is never stretched. The
+        // visible sprite band (not the raw rect) is fitted inside the safe
+        // area, capped at the authored PC scale.
+        float scale = Mathf.Min(
+            safeWidth * FrameWidthRatio / _authoredBandSize.x,
+            safeHeight * FrameHeightRatio / _authoredBandSize.y);
+        scale = Mathf.Min(scale, MaxFrameScale);
+
+        bool changed =
+            !Mathf.Approximately(scale, _appliedScale) ||
+            safe != _lastSafeArea ||
+            !Mathf.Approximately(scaleFactor, _lastScaleFactor) ||
+            !Mathf.Approximately(canvasSize.x, _lastCanvasWidth) ||
+            !Mathf.Approximately(canvasSize.y, _lastCanvasHeight);
+
+        if (!changed)
+            return;
+
+        _appliedScale = scale;
+        _lastSafeArea = safe;
+        _lastScaleFactor = scaleFactor;
+        _lastCanvasWidth = canvasSize.x;
+        _lastCanvasHeight = canvasSize.y;
+
+        _frameRect.localScale = new Vector3(scale, scale, 1f);
+
+        // Centre the frame on the safe area (a punch-hole / notch shifts
+        // the safe centre away from the canvas centre).
+        _frameRect.anchoredPosition = new Vector2(
+            (left - right) * 0.5f,
+            (bottom - top) * 0.5f);
     }
 }

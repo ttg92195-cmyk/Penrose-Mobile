@@ -22,10 +22,12 @@ namespace PenroseMobile
     ///   area only tracks its own pointer id), and
     /// - they can be hidden in one place when the pause menu opens.
     ///
-    /// Visibility rules: only in gameplay ("Game...") scenes; hidden while
-    /// Time.timeScale == 0 (pause menu or its Settings overlay open),
-    /// while MobilePauseMenu explicitly suppresses them, during the
-    /// ending sequences (game over / won) and in the main menu.
+    /// Visibility rules: only in gameplay ("Game...") scenes - any scene
+    /// whose name contains "menu" is always excluded, so the buttons can
+    /// never appear on the main menu even if scenes are renamed. They are
+    /// further hidden while Time.timeScale == 0 (pause menu or its Settings
+    /// overlay open), while MobilePauseMenu explicitly suppresses them, and
+    /// during the ending sequences (game over / won).
     /// </summary>
     public class MobileActionButtons : MonoBehaviour
     {
@@ -120,8 +122,20 @@ namespace PenroseMobile
         private void CacheSceneState()
         {
             string sceneName = SceneManager.GetActiveScene().name;
-            _cachedIsGameplayScene = !string.IsNullOrEmpty(sceneName) &&
-                                     sceneName.ToLower().StartsWith("game");
+            if (string.IsNullOrEmpty(sceneName))
+            {
+                _cachedIsGameplayScene = false;
+                return;
+            }
+
+            string lower = sceneName.ToLowerInvariant();
+
+            // Whitelist: only scenes whose name starts with "Game" are
+            // gameplay. Anything menu-like (the main menu) is always
+            // excluded, so the buttons can never appear outside active
+            // play even if scenes are renamed later.
+            bool isMenuScene = lower.Contains("menu");
+            _cachedIsGameplayScene = !isMenuScene && lower.StartsWith("game");
         }
 
         // --------------------------------------------------
@@ -295,10 +309,13 @@ namespace PenroseMobile
         }
 
         /// <summary>
-        /// Hold button: fires while the finger stays down (absorb). Unity
-        /// routes OnPointerUp to the object that received OnPointerDown, so
-        /// a finger sliding slightly off still releases cleanly; OnPointerExit
-        /// releases early as an extra safety net.
+        /// Hold button: fires while the finger stays down (absorb). Only the
+        /// pointer that pressed down can end the hold, so a second finger
+        /// resting on the button cannot extend or cancel it - exactly the
+        /// semantics of a physically held key. Unity routes OnPointerUp to
+        /// the object that received OnPointerDown, so a finger sliding
+        /// slightly off still releases cleanly; OnPointerExit releases early
+        /// as an extra safety net (mouse path only).
         /// </summary>
         private class HoldButton : MonoBehaviour,
             IPointerDownHandler, IPointerUpHandler, IPointerExitHandler
@@ -306,26 +323,50 @@ namespace PenroseMobile
             public System.Action onDown;
             public System.Action onUp;
 
+            private int _heldPointerId = int.MinValue;
+
             public void OnPointerDown(PointerEventData eventData)
             {
+                if (_heldPointerId != int.MinValue)
+                    return;
+
+                _heldPointerId = eventData.pointerId;
+
                 if (onDown != null)
                     onDown();
             }
 
             public void OnPointerUp(PointerEventData eventData)
             {
+                if (_heldPointerId == int.MinValue ||
+                    eventData.pointerId != _heldPointerId)
+                    return;
+
+                _heldPointerId = int.MinValue;
+
                 if (onUp != null)
                     onUp();
             }
 
             public void OnPointerExit(PointerEventData eventData)
             {
+                if (_heldPointerId == int.MinValue ||
+                    eventData.pointerId != _heldPointerId)
+                    return;
+
+                _heldPointerId = int.MinValue;
+
                 if (onUp != null)
                     onUp();
             }
 
             private void OnDisable()
             {
+                if (_heldPointerId == int.MinValue)
+                    return;
+
+                _heldPointerId = int.MinValue;
+
                 if (onUp != null)
                     onUp();
             }

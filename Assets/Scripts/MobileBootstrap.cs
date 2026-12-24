@@ -27,11 +27,15 @@ namespace PenroseMobile
     /// 4. MobileActionButtons - gameplay-only TORCH / ABSORB touch buttons
     ///    wired to PlayerBehaviour.ToggleFlashlightMobile() and the
     ///    AnomalyDetector hold-to-absorb mechanic.
-    /// 5. MobileLightingFix - per scene pass that (a) disables legacy
-    ///    full-screen camera effects whose shaders are unreliable on
-    ///    Android (the scene's ColorCorrectionCurves with its aggressive
-    ///    red-boost curve is what produced the pink/magenta cast) and
-    ///    (b) repairs materials whose shader failed to load on the device
+    /// 5. MobileLightingFix - per scene pass that (a) disables only the
+    ///    legacy full-screen camera effects that are broken on Android -
+    ///    the scene's ColorCorrectionCurves with its aggressive red-boost
+    ///    curve produced the pink/magenta cast, and it stays off - while
+    ///    the original VignetteAndChromaticAberration stays ON because it
+    ///    is part of the authored dark horror look, and (b) restores the
+    ///    original dark ambient light and black fog in gameplay scenes so
+    ///    ghosts/entities fade into darkness instead of washing out, and
+    ///    (c) repairs materials whose shader failed to load on the device
     ///    by swapping them to the Standard shader while keeping every
     ///    texture. Only genuinely broken materials are touched.
     ///
@@ -137,7 +141,7 @@ namespace PenroseMobile
                 {
                     CamerasPatched = MobileRenderResolution.EnableOnAllCameras();
                     MobileSettings.ApplyToActiveScene();
-                    MobileLightingFix.ApplyToScene();
+                    MobileLightingFix.ApplyToScene(sceneName);
                 }
             }
             catch (Exception e)
@@ -156,17 +160,28 @@ namespace PenroseMobile
 
     /// <summary>
     /// Per-scene mobile lighting / rendering repair pass (mobile only):
-    /// 1. Disables legacy Standard Assets full-screen camera effects. The
+    /// 1. Disables ONLY the legacy Standard Assets full-screen camera
+    ///    effects that are genuinely broken or misleading on Android. The
     ///    Game scene camera ships with an enabled ColorCorrectionCurves
     ///    whose red channel curve rises at slope 1.85 while the green
     ///    channel collapses at slope 0.28 - that LUT is the pink/magenta
-    ///    cast playtesters saw on walls and furniture. The same family of
-    ///    legacy effects (Antialiasing, VignetteAndChromaticAberration,
-    ///    GlitchEffect...) compiles unreliably on GLES3/Vulkan and can turn
-    ///    the whole frame magenta on some drivers, so all of them are off
-    ///    on mobile. The PPv2 PostProcessLayer is NOT touched here; it is
-    ///    already gated by MobileSettings.PostProcessingEnabled.
-    /// 2. Scans every visible renderer for materials whose shader is null
+    ///    cast playtesters saw on walls and furniture, so the whole
+    ///    ColorCorrection family stays off. VignetteAndChromaticAberration
+    ///    is PART OF THE AUTHORED LOOK (it darkens the frame edges and is
+    ///    one of the original PC horror visuals), so it stays ENABLED.
+    ///    Other fragile effects of the same family (Antialiasing,
+    ///    GlitchEffect, Bloom...) still compile unreliably on GLES3/
+    ///    Vulkan and can turn the whole frame magenta on some drivers, so
+    ///    they remain off on mobile. The PPv2 PostProcessLayer is NOT
+    ///    touched here; it is already gated by
+    ///    MobileSettings.PostProcessingEnabled.
+    /// 2. Restores the original PC dark horror mood in gameplay scenes:
+    ///    near-zero blue-tinted ambient light (0.02, 0.02, 0.03) and pure
+    ///    black fog, so distant walls and the ghost/entity silhouettes fade
+    ///    into darkness instead of the authored grey fog washing them out
+    ///    towards white now that the darkening colour-correction LUT is
+    ///    disabled. The Menu scene keeps its own authored rendering.
+    /// 3. Scans every visible renderer for materials whose shader is null
     ///    or was swapped to Hidden/InternalErrorShader (the magenta error
     ///    shader). Only those genuinely broken materials are repaired, by
     ///    assigning the Standard shader and re-applying the original
@@ -183,7 +198,6 @@ namespace PenroseMobile
         private static readonly string[] LegacyEffectNames =
         {
             "Antialiasing",
-            "VignetteAndChromaticAberration",
             "ColorCorrectionCurves",
             "ColorCorrectionCurvesSimple",
             "ColorCorrectionLookup",
@@ -231,7 +245,7 @@ namespace PenroseMobile
             new HashSet<string>(LegacyEffectNames);
 
         /// <summary>Runs once per scene load from the bootstrap pass.</summary>
-        public static void ApplyToScene()
+        public static void ApplyToScene(string sceneName)
         {
             try
             {
@@ -240,6 +254,15 @@ namespace PenroseMobile
             catch (Exception e)
             {
                 Debug.LogWarning("MobileLightingFix: effect pass failed: " + e.Message);
+            }
+
+            try
+            {
+                RestoreDarkHorrorVisuals(sceneName);
+            }
+            catch (Exception e)
+            {
+                Debug.LogWarning("MobileLightingFix: dark visuals pass failed: " + e.Message);
             }
 
             try
@@ -291,6 +314,37 @@ namespace PenroseMobile
                           " legacy camera effect(s) disabled this scene");
 
             MobileBootstrap.EffectsDisabled += disabled;
+        }
+
+        /// <summary>
+        /// Restores the authored PC dark horror mood in gameplay scenes.
+        /// The Game scene ships with exponential fog tinted grey (RGB
+        /// 0.147): on PC the vignette and colour-correction effects kept
+        /// the frame dark, but with the colour-correction LUT now disabled
+        /// (pink-cast fix) that grey fog washes the distance out towards
+        /// white and ghosts/entities lose their silhouette. This pass pins
+        /// the darkness explicitly - the original near-zero ambient with a
+        /// faint blue tint and pure black fog - so walls, furniture and
+        /// entities fade into darkness exactly like the PC original. The
+        /// Menu scene keeps its own authored settings.
+        /// </summary>
+        private static void RestoreDarkHorrorVisuals(string sceneName)
+        {
+            if (string.IsNullOrEmpty(sceneName))
+                return;
+
+            string lower = sceneName.ToLowerInvariant();
+            if (!lower.StartsWith("game") || lower.Contains("menu"))
+                return;
+
+            RenderSettings.ambientMode =
+                UnityEngine.Rendering.AmbientMode.Flat;
+            RenderSettings.ambientLight = new Color(0.02f, 0.02f, 0.03f);
+            RenderSettings.fogColor = Color.black;
+
+            Debug.Log("MobileLightingFix: dark horror visuals restored " +
+                      "(ambient 0.02/0.02/0.03, fog black) in scene '" +
+                      sceneName + "'");
         }
 
         /// <summary>
