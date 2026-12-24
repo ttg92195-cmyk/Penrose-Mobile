@@ -122,4 +122,23 @@ public static class MobileDeviceTier
                 return 60;
         }
     }
+
+    /// <summary>
+    /// Default dynamic render resolution for a tier. Replaces the old
+    /// Fixed-DPI 200 project setting: weak phones render at 50%, mid
+    /// devices at 75% and strong ones at native resolution. The player
+    /// can override this with the RENDER RESOLUTION row in Settings.
+    /// </summary>
+    public static float RenderScaleFor(DeviceTier tier)
+    {
+        switch (tier)
+        {
+            case DeviceTier.Low:
+                return 0.5f;
+            case DeviceTier.Medium:
+                return 0.75f;
+            default:
+                return 1f;
+        }
+    }
 }
