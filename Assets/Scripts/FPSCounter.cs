@@ -20,13 +20,21 @@ public class FPSCounter : MonoBehaviour
     private float fps;
 
     private GUIStyle textStyle;
-    private GUIStyle backgroundStyle;
+    private GUIStyle shadowStyle;
 
     private void Awake()
     {
         Debug.Log("Device Name: " + SystemInfo.deviceName);
-        Debug.Log("Machine Name: " + System.Environment.MachineName);
         QualitySettings.vSyncCount = 0;
+
+        // On mobile the target frame rate is owned by MobileSettings: the
+        // AUTO device tier (Low -> 45, else 60) or the player's Target Frame
+        // Rate choice in Settings. This scene component used to force 60 FPS
+        // in Awake, which silently overrode the AUTO preset right after
+        // MobileSettings had applied it. Only standalone builds keep the
+        // serialized cap here.
+        if (Application.isMobilePlatform)
+            return;
 
         Application.targetFrameRate = fpsLimit == FPSLimit.Uncapped
             ? -1
@@ -49,20 +57,24 @@ public class FPSCounter : MonoBehaviour
 
     private void OnGUI()
     {
+        // The FPS HUD is hidden by default and can be toggled in Settings
+        // (HomeMenu / pause menu -> SHOW FPS COUNTER). Keeping it off during
+        // normal play preserves the horror atmosphere and clears the screen;
+        // when enabled it is a small, quiet corner label instead of the old
+        // large boxed counter.
+        if (!MobileSettings.ShowFpsHud)
+            return;
+
         if (textStyle == null)
         {
+            int size = Mathf.Clamp(Mathf.RoundToInt(Screen.height / 40f), 24, 30);
             textStyle = new GUIStyle(GUI.skin.label);
-            textStyle.fontSize = Mathf.Max(16, Screen.height / 40);
+            textStyle.fontSize = size;
             textStyle.fontStyle = FontStyle.Bold;
-            textStyle.normal.textColor = Color.white;
 
-            backgroundStyle = new GUIStyle(GUI.skin.box);
+            shadowStyle = new GUIStyle(textStyle);
+            shadowStyle.normal.textColor = new Color(0f, 0f, 0f, 0.85f);
         }
-
-        float boxWidth = 150f;
-        float boxHeight = 45f;
-
-        GUI.Box(new Rect(15, 15, boxWidth, boxHeight), "");
 
         string fpsText = $"FPS: {fps:0}";
 
@@ -71,10 +83,10 @@ public class FPSCounter : MonoBehaviour
             fps >= 30 ? Color.yellow :
             Color.red;
 
-        GUI.Label(
-            new Rect(25, 20, boxWidth - 20, boxHeight - 5),
-            fpsText,
-            textStyle
-        );
+        // Top-left corner, no background panel - just text with a soft shadow.
+        Rect rect = new Rect(14f, 10f, 220f, 34f);
+        GUI.Label(new Rect(rect.x + 1f, rect.y + 1f, rect.width, rect.height),
+            fpsText, shadowStyle);
+        GUI.Label(rect, fpsText, textStyle);
     }
 }
