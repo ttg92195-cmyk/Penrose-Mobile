@@ -44,6 +44,8 @@ public class MobilePauseMenu : MonoBehaviour
         new System.Collections.Generic.List<Button>();
     private readonly System.Collections.Generic.List<Button> _fpsButtons =
         new System.Collections.Generic.List<Button>();
+    private readonly System.Collections.Generic.List<Button> _renderScaleButtons =
+        new System.Collections.Generic.List<Button>();
     private Slider _sensitivitySlider;
     private Slider _volumeSlider;
     private Toggle _postProcessingToggle;
@@ -336,6 +338,26 @@ public class MobilePauseMenu : MonoBehaviour
                 }));
         }
 
+        // Render resolution (native sharpness vs FPS; ScalableBufferManager).
+        // 100% renders at the phone's native screen resolution - the old
+        // Fixed-DPI 200 setting made everything look like a 240p video.
+        AddLayoutText(content.transform, "RENDER RESOLUTION", 30, SettingsMutedColor, 40f);
+        var renderRow = CreateLayoutRow(content.transform, 92f);
+        float[] renderScales = { 1f, 0.75f, 0.5f };
+        string[] renderLabels = { "100% (SHARPEST)", "75%", "50% (FASTEST)" };
+        for (int i = 0; i < renderScales.Length; i++)
+        {
+            float scaleValue = renderScales[i];
+            string scaleLabel = renderLabels[i];
+            _renderScaleButtons.Add(CreateLayoutButton(
+                renderRow.transform, scaleLabel, 26,
+                () =>
+                {
+                    MobileSettings.SetRenderScale(scaleValue);
+                    RefreshSettingsValues();
+                }));
+        }
+
         // Look sensitivity
         AddLayoutText(content.transform, "LOOK SENSITIVITY", 30, SettingsMutedColor, 40f);
         _sensitivitySlider = CreateLayoutSlider(
@@ -364,7 +386,16 @@ public class MobilePauseMenu : MonoBehaviour
         if (backLe != null)
             backLe.preferredHeight = 88f;
 
-        // Keep the stack inside the content rect if the panel is tight.
+        // Keep the whole stack inside the panel on short landscape screens.
+        // The stack has grown (quality + FPS + render resolution + two
+        // sliders + two toggles + back) and the old fixed 1020-unit content
+        // overflowed the bottom edge of 20:9 phones, hiding the BACK button.
+        // Measure the laid-out stack and shrink it to fit if needed.
+        LayoutRebuilder.ForceRebuildLayoutImmediate(contentRect);
+        RectTransform panelRect = (RectTransform)_settingsPanel.transform;
+        float stackHeight = Mathf.Max(1f, LayoutUtility.GetPreferredHeight(contentRect));
+        float fit = Mathf.Clamp((panelRect.rect.height - 70f) / stackHeight, 0.5f, 1f);
+        contentRect.localScale = new Vector3(fit, fit, 1f);
         contentRect.anchoredPosition = new Vector2(0f, -24f);
     }
 
@@ -389,6 +420,12 @@ public class MobilePauseMenu : MonoBehaviour
         for (int i = 0; i < _fpsButtons.Count; i++)
             SetSettingsButtonSelected(_fpsButtons[i],
                 i < fpsChoices.Length && fpsChoices[i] == MobileSettings.TargetFps);
+
+        float[] renderChoices = { 1f, 0.75f, 0.5f };
+        for (int i = 0; i < _renderScaleButtons.Count; i++)
+            SetSettingsButtonSelected(_renderScaleButtons[i],
+                i < renderChoices.Length &&
+                Mathf.Approximately(renderChoices[i], MobileSettings.RenderScale));
 
         if (_sensitivitySlider != null)
             _sensitivitySlider.SetValueWithoutNotify(MobileSettings.LookSensitivity);
