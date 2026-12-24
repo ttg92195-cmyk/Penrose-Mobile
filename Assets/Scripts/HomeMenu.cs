@@ -39,6 +39,7 @@ public class HomeMenu : MonoBehaviour
     private Slider _sensitivitySlider;
     private Slider _volumeSlider;
     private Toggle _postProcessingToggle;
+    private Toggle _fpsHudToggle;
     private GameObject _settingsContent;
     private bool _building;
 
@@ -281,6 +282,11 @@ public class HomeMenu : MonoBehaviour
             "POST PROCESSING (TURN OFF FOR MORE FPS)",
             value => MobileSettings.SetPostProcessing(value));
 
+        // FPS HUD (small corner counter, off by default)
+        _fpsHudToggle = CreateToggle(parent,
+            "SHOW FPS COUNTER (SMALL, TOP LEFT)",
+            value => MobileSettings.SetShowFpsHud(value));
+
         // Back
         CreateButton(parent, "BACK", 46, 120f, CloseSettings);
     }
@@ -313,6 +319,9 @@ public class HomeMenu : MonoBehaviour
 
         if (_postProcessingToggle != null)
             _postProcessingToggle.SetIsOnWithoutNotify(MobileSettings.PostProcessingEnabled);
+
+        if (_fpsHudToggle != null)
+            _fpsHudToggle.SetIsOnWithoutNotify(MobileSettings.ShowFpsHud);
     }
 
     private static void SetSelected(Button button, bool selected)
