@@ -218,9 +218,9 @@ namespace PenroseMobile
         private static readonly List<string> Errors = new List<string>();
         private static string _lastErrorKey = "";
 
-        private int _frames;
-        private float _fpsWindow;
-        private float _fps;
+        private static int _frames;
+        private static float _fpsWindow;
+        private static float _fps;
         private float _nextStatusRefresh;
         private float _nextPresencePoll;
 
