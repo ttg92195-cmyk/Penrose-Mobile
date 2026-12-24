@@ -28,12 +28,19 @@ public class HomeMenu : MonoBehaviour
     public GameObject SetiingMenu;
 
     private const float DesignWidth = 1000f;
-    private const float DesignHeight = 1500f;
+
+    /// <summary>Vertical design height used to fit the whole settings stack
+    /// on short landscape screens. The content has grown over time (quality,
+    /// FPS, render resolution, sensitivity, volume, two toggles, back), so
+    /// 1500 was no longer enough - at 1500 the bottom rows drifted off the
+    /// bottom edge on 20:9 phones.</summary>
+    private const float DesignHeight = 1760f;
 
     private static Font _uiFont;
 
     private readonly List<Button> _qualityButtons = new List<Button>();
     private readonly List<Button> _fpsButtons = new List<Button>();
+    private readonly List<Button> _renderScaleButtons = new List<Button>();
     private Button _autoQualityButton;
     private Text _qualityNote;
     private Slider _sensitivitySlider;
@@ -175,6 +182,14 @@ public class HomeMenu : MonoBehaviour
             panelRect.offsetMin = Vector2.zero;
             panelRect.offsetMax = Vector2.zero;
 
+            // The scene-authored panel ("Image (1)") is a 100x100 rect that
+            // the original author scaled 22.79x to reach fullscreen size.
+            // Stretching the anchors WITHOUT resetting that scale kept the
+            // panel's layout at canvas size but multiplied every rendered
+            // element by 22.79 - the settings content ended up thousands of
+            // units above the screen, so the opened panel looked empty.
+            panelRect.localScale = Vector3.one;
+
             Image panelImage = settingsScreen.GetComponent<Image>();
             if (panelImage != null)
             {
@@ -267,6 +282,25 @@ public class HomeMenu : MonoBehaviour
                 }));
         }
 
+        // Render resolution (native sharpness vs FPS; ScalableBufferManager).
+        // 100% renders at the phone's native screen resolution - the old
+        // Fixed-DPI 200 setting made everything look like a 240p video.
+        CreateText(parent, "RENDER RESOLUTION", 38, MutedColor, 56f);
+        HorizontalLayoutGroup renderRow = CreateRow(parent, 110f);
+        float[] renderScales = { 1f, 0.75f, 0.5f };
+        string[] renderLabels = { "100% (SHARPEST)", "75%", "50% (FASTEST)" };
+        for (int i = 0; i < renderScales.Length; i++)
+        {
+            float scaleValue = renderScales[i];
+            string scaleLabel = renderLabels[i];
+            _renderScaleButtons.Add(CreateButton(renderRow.transform, scaleLabel, 34,
+                () =>
+                {
+                    MobileSettings.SetRenderScale(scaleValue);
+                    RefreshValues();
+                }));
+        }
+
         // Look sensitivity
         CreateText(parent, "LOOK SENSITIVITY", 38, MutedColor, 56f);
         _sensitivitySlider = CreateSlider(parent, 0.3f, 3f,
@@ -310,6 +344,12 @@ public class HomeMenu : MonoBehaviour
             int fps = i == 0 ? 30 : (i == 1 ? 45 : 60);
             SetSelected(_fpsButtons[i], fps == MobileSettings.TargetFps);
         }
+
+        float[] renderChoices = { 1f, 0.75f, 0.5f };
+        for (int i = 0; i < _renderScaleButtons.Count; i++)
+            SetSelected(_renderScaleButtons[i],
+                i < renderChoices.Length &&
+                Mathf.Approximately(renderChoices[i], MobileSettings.RenderScale));
 
         if (_sensitivitySlider != null)
             _sensitivitySlider.SetValueWithoutNotify(MobileSettings.LookSensitivity);
