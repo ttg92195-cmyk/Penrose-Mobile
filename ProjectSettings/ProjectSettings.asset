@@ -158,7 +158,7 @@ PlayerSettings:
   hdrBitDepth: 0
   m_ColorGamuts: 00000000
   targetPixelDensity: 30
-  resolutionScalingMode: 1
+  resolutionScalingMode: 0
   fixedDPI: 200
   resetResolutionOnWindowResize: 0
   androidSupportedAspectRatio: 1
