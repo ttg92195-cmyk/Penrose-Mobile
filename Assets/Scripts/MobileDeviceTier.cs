@@ -1,14 +1,12 @@
 using UnityEngine;
 
 /// <summary>
-/// Coarse mobile device tier detection from hardware info. Used to pick a
-/// sensible default graphics quality on first launch ("AUTO" in Settings).
-/// The minimum AUTO quality is Medium: the authored scene has 35 mixed
-/// lights that cast realtime shadows, and the "Very Low" preset disables
-/// shadow rendering entirely (light floods through every prop - the scene
-/// loses its dark pockets) while also halving texture resolution. Weak
-/// phones therefore still get Medium for an authentic PC look, and the
-/// player can lower it manually in Settings if the frame rate drops.
+/// Coarse mobile device tier detection from hardware info. The tier is
+/// shown in the status overlay and the Settings panel note only - AUTO
+/// graphics no longer pick per-device quality presets: they apply the
+/// AUTHORED defaults (Android default quality from QualitySettings.asset,
+/// native render resolution) that reproduce the original PC horror look.
+/// The player can still choose any quality preset manually in Settings.
 /// </summary>
 public enum DeviceTier
 {
@@ -86,72 +84,6 @@ public static class MobileDeviceTier
         catch
         {
             return DeviceTier.Medium;
-        }
-    }
-
-    /// <summary>QualitySettings level index for a tier (clamped to what
-    /// exists). The project ships 3 levels: 0 = "Very Low" (no realtime
-    /// shadows, half-resolution textures), 1 = "Medium" (hard realtime
-    /// shadows, full-resolution textures), 2 = "Ultra" (soft shadows,
-    /// 4x MSAA). LOW-tier devices get Medium, never Very Low, because
-    /// disabling realtime shadow rendering washes out the authored horror
-    /// lighting; only the player can go lower, from Settings.</summary>
-    public static int QualityLevelFor(DeviceTier tier)
-    {
-        int max = QualitySettings.names.Length - 1;
-        if (max < 0)
-            return 0;
-
-        switch (tier)
-        {
-            case DeviceTier.Low:
-                // Medium minimum - see class summary. Very Low kills the
-                // realtime shadows of the 35 mixed scene lights and halves
-                // every texture, which is what broke the original look.
-                return Mathf.Clamp(1, 0, max);
-            case DeviceTier.Medium:
-                return Mathf.Clamp(1, 0, max);
-            case DeviceTier.High:
-                return Mathf.Clamp(2, 0, max);
-            default:
-                return max;
-        }
-    }
-
-    /// <summary>Whether post-processing should be enabled for a tier.</summary>
-    public static bool PostProcessingFor(DeviceTier tier)
-    {
-        return tier >= DeviceTier.High;
-    }
-
-    /// <summary>Recommended target FPS for a tier.</summary>
-    public static int TargetFpsFor(DeviceTier tier)
-    {
-        switch (tier)
-        {
-            case DeviceTier.Low:
-                return 45;
-            default:
-                return 60;
-        }
-    }
-
-    /// <summary>
-    /// Default dynamic render resolution for a tier. Replaces the old
-    /// Fixed-DPI 200 project setting: weak phones render at 50%, mid
-    /// devices at 75% and strong ones at native resolution. The player
-    /// can override this with the RENDER RESOLUTION row in Settings.
-    /// </summary>
-    public static float RenderScaleFor(DeviceTier tier)
-    {
-        switch (tier)
-        {
-            case DeviceTier.Low:
-                return 0.5f;
-            case DeviceTier.Medium:
-                return 0.75f;
-            default:
-                return 1f;
         }
     }
 }
