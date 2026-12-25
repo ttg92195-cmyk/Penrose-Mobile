@@ -36,12 +36,10 @@ namespace PenroseMobile
     ///    part of the Game scene and are known to be fragile on Android
     ///    drivers, plus (b) repairs materials whose shader failed to load
     ///    on the device by swapping them to the Standard shader while
-    ///    keeping every texture. Scene lighting (ambient, fog) is never
-    ///    overridden - it stays exactly as authored. It also trims realtime
-    ///    shadow casting from point lights only (the flashlight spot and
-    ///    the directional light keep theirs): 35 shadowed point lights
-    ///    cost six cube faces each per frame, which collapses the frame
-    ///    rate on phones and was the direct trigger of both playtest bugs.
+    ///    keeping every texture. Scene lighting (ambient, fog, shadows,
+    ///    light intensities) is never overridden - everything stays exactly
+    ///    as authored, so the dark pockets and mood of the original PC
+    ///    presentation survive untouched.
     ///
     /// 6. PlayerFallGuard - safety net that teleports the player back to
     ///    the last solid ground after a sustained free fall, so a dropped
@@ -277,15 +275,6 @@ namespace PenroseMobile
             {
                 Debug.LogWarning("MobileLightingFix: material pass failed: " + e.Message);
             }
-
-            try
-            {
-                TrimPointLightShadows();
-            }
-            catch (Exception e)
-            {
-                Debug.LogWarning("MobileLightingFix: point shadow trim failed: " + e.Message);
-            }
         }
 
         /// <summary>
@@ -418,50 +407,6 @@ namespace PenroseMobile
                       "' shader '" + oldShaderName + "' was unsupported on " +
                       "this device - swapped to Standard (textures kept)");
         }
-
-        /// <summary>
-        /// Point-light realtime shadows are the most expensive render
-        /// feature in the authored Game scene: 35 point lights ship with
-        /// hard shadows enabled and every one of them renders a six-face
-        /// cube shadow map per frame. On phones that collapses the frame
-        /// rate, and the collapsed frame rate is what drives the
-        /// Update-based FirstPersonController through the floor (the
-        /// endless-fall bug) while the low-resolution cube maps themselves
-        /// smear crawling black pools over the floor (the "invisible
-        /// floor" bug). This pass turns shadows off on point lights only:
-        /// the flashlight spot light and the single directional light keep
-        /// their cheap, story-critical shadows, and every point light
-        /// keeps lighting exactly as authored. The visual result matches
-        /// the stable presentation testers approved in Build #4.
-        /// Idempotent and cheap; also re-run every two seconds from
-        /// MobileRenderResolution so anomaly object swaps can never
-        /// reintroduce a shadowed point light mid-game.
-        /// </summary>
-        public static void TrimPointLightShadows()
-        {
-            if (!Application.isMobilePlatform)
-                return;
-
-            Light[] lights = UnityEngine.Object.FindObjectsByType<Light>(
-                FindObjectsInactive.Exclude, FindObjectsSortMode.None);
-
-            int trimmed = 0;
-            foreach (Light light in lights)
-            {
-                if (light == null || light.type != LightType.Point)
-                    continue;
-
-                if (light.shadows == LightShadows.None)
-                    continue;
-
-                light.shadows = LightShadows.None;
-                trimmed++;
-            }
-
-            if (trimmed > 0)
-                Debug.Log("MobileLightingFix: point-light shadows trimmed on " +
-                          trimmed + " light(s) (spot/directional shadows kept)");
-        }
     }
 
     /// <summary>
@@ -549,11 +494,6 @@ namespace PenroseMobile
             _nextScan = Time.unscaledTime + 2f;
 
             MobileRenderResolution.EnableOnAllCameras();
-
-            // Re-run the point-light shadow trim periodically so lights that
-            // appear later (anomaly object swaps, scene transitions) can
-            // never reintroduce cube shadow maps on a phone.
-            MobileLightingFix.TrimPointLightShadows();
         }
 
         public static int EnableOnAllCameras()
