@@ -28,6 +28,14 @@ public static class MobileSettings
     private const string KeyQualityMode = Prefix + "qualityMode";   // 0 = auto, 1 = manual
     private const string KeyShowFps = Prefix + "showFpsHud";
     private const string KeyRenderScale = Prefix + "renderScale";
+    private const string KeySettingsVersion = Prefix + "settingsVersion";
+
+    /// <summary>One-time migration bump. v2 = AUTO quality mapping now
+    /// gives LOW-tier devices Medium instead of Very Low (Very Low
+    /// disables realtime shadow rendering and halves texture resolution,
+    /// which washed out the authored horror look). Installs with stored
+    /// preferences re-run AUTO once so the new bundle takes effect.</summary>
+    private const int CurrentSettingsVersion = 2;
 
     /// <summary>Raised after any setting changes (UI can refresh).</summary>
     public static event Action Changed;
@@ -70,6 +78,17 @@ public static class MobileSettings
             IsAutoQuality = !PlayerPrefs.HasKey(KeyQuality);
         else
             IsAutoQuality = PlayerPrefs.GetInt(KeyQualityMode, 0) == 0;
+
+        // One-time settings migration (see CurrentSettingsVersion). Forces
+        // a single AUTO re-apply so the raised quality minimum reaches
+        // installs that already stored a graphics bundle. A choice the
+        // player makes in Settings afterwards still wins, as always.
+        if (PlayerPrefs.GetInt(KeySettingsVersion, 0) < CurrentSettingsVersion)
+        {
+            IsAutoQuality = true;
+            PlayerPrefs.SetInt(KeySettingsVersion, CurrentSettingsVersion);
+            PlayerPrefs.Save();
+        }
 
         if (IsAutoQuality)
         {

@@ -2,9 +2,13 @@ using UnityEngine;
 
 /// <summary>
 /// Coarse mobile device tier detection from hardware info. Used to pick a
-/// sensible default graphics quality on first launch ("AUTO" in Settings),
-/// so a weak phone gets Very Low + no post-processing while a strong one
-/// gets more shadows and effects.
+/// sensible default graphics quality on first launch ("AUTO" in Settings).
+/// The minimum AUTO quality is Medium: the authored scene has 35 mixed
+/// lights that cast realtime shadows, and the "Very Low" preset disables
+/// shadow rendering entirely (light floods through every prop - the scene
+/// loses its dark pockets) while also halving texture resolution. Weak
+/// phones therefore still get Medium for an authentic PC look, and the
+/// player can lower it manually in Settings if the frame rate drops.
 /// </summary>
 public enum DeviceTier
 {
@@ -85,7 +89,13 @@ public static class MobileDeviceTier
         }
     }
 
-    /// <summary>QualitySettings level index for a tier (clamped to what exists).</summary>
+    /// <summary>QualitySettings level index for a tier (clamped to what
+    /// exists). The project ships 3 levels: 0 = "Very Low" (no realtime
+    /// shadows, half-resolution textures), 1 = "Medium" (hard realtime
+    /// shadows, full-resolution textures), 2 = "Ultra" (soft shadows,
+    /// 4x MSAA). LOW-tier devices get Medium, never Very Low, because
+    /// disabling realtime shadow rendering washes out the authored horror
+    /// lighting; only the player can go lower, from Settings.</summary>
     public static int QualityLevelFor(DeviceTier tier)
     {
         int max = QualitySettings.names.Length - 1;
@@ -95,7 +105,10 @@ public static class MobileDeviceTier
         switch (tier)
         {
             case DeviceTier.Low:
-                return 0;
+                // Medium minimum - see class summary. Very Low kills the
+                // realtime shadows of the 35 mixed scene lights and halves
+                // every texture, which is what broke the original look.
+                return Mathf.Clamp(1, 0, max);
             case DeviceTier.Medium:
                 return Mathf.Clamp(1, 0, max);
             case DeviceTier.High:
