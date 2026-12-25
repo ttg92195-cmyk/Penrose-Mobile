@@ -3,6 +3,7 @@ using System.Collections.Generic;
 using UnityEngine;
 using UnityEngine.EventSystems;
 using UnityEngine.SceneManagement;
+using UnityStandardAssets.Characters.FirstPerson;
 
 namespace PenroseMobile
 {
@@ -36,7 +37,15 @@ namespace PenroseMobile
     ///    drivers, plus (b) repairs materials whose shader failed to load
     ///    on the device by swapping them to the Standard shader while
     ///    keeping every texture. Scene lighting (ambient, fog) is never
-    ///    overridden - it stays exactly as authored.
+    ///    overridden - it stays exactly as authored. It also trims realtime
+    ///    shadow casting from point lights only (the flashlight spot and
+    ///    the directional light keep theirs): 35 shadowed point lights
+    ///    cost six cube faces each per frame, which collapses the frame
+    ///    rate on phones and was the direct trigger of both playtest bugs.
+    ///
+    /// 6. PlayerFallGuard - safety net that teleports the player back to
+    ///    the last solid ground after a sustained free fall, so a dropped
+    ///    frame can never end in falling through the world forever.
     ///
     /// Scripts that already self-initialise are verified, not duplicated:
     /// MobileSettings (BeforeSceneLoad), MobilePauseMenu's router,
@@ -87,6 +96,7 @@ namespace PenroseMobile
                 root.AddComponent<MobileRenderResolution>();
                 root.AddComponent<MobilePlatformGuard>();
                 root.AddComponent<MobileActionButtons>();
+                root.AddComponent<PlayerFallGuard>();
 
                 SceneManager.sceneLoaded -= OnSceneLoaded;
                 SceneManager.sceneLoaded += OnSceneLoaded;
@@ -267,6 +277,15 @@ namespace PenroseMobile
             {
                 Debug.LogWarning("MobileLightingFix: material pass failed: " + e.Message);
             }
+
+            try
+            {
+                TrimPointLightShadows();
+            }
+            catch (Exception e)
+            {
+                Debug.LogWarning("MobileLightingFix: point shadow trim failed: " + e.Message);
+            }
         }
 
         /// <summary>
@@ -399,6 +418,50 @@ namespace PenroseMobile
                       "' shader '" + oldShaderName + "' was unsupported on " +
                       "this device - swapped to Standard (textures kept)");
         }
+
+        /// <summary>
+        /// Point-light realtime shadows are the most expensive render
+        /// feature in the authored Game scene: 35 point lights ship with
+        /// hard shadows enabled and every one of them renders a six-face
+        /// cube shadow map per frame. On phones that collapses the frame
+        /// rate, and the collapsed frame rate is what drives the
+        /// Update-based FirstPersonController through the floor (the
+        /// endless-fall bug) while the low-resolution cube maps themselves
+        /// smear crawling black pools over the floor (the "invisible
+        /// floor" bug). This pass turns shadows off on point lights only:
+        /// the flashlight spot light and the single directional light keep
+        /// their cheap, story-critical shadows, and every point light
+        /// keeps lighting exactly as authored. The visual result matches
+        /// the stable presentation testers approved in Build #4.
+        /// Idempotent and cheap; also re-run every two seconds from
+        /// MobileRenderResolution so anomaly object swaps can never
+        /// reintroduce a shadowed point light mid-game.
+        /// </summary>
+        public static void TrimPointLightShadows()
+        {
+            if (!Application.isMobilePlatform)
+                return;
+
+            Light[] lights = UnityEngine.Object.FindObjectsByType<Light>(
+                FindObjectsInactive.Exclude, FindObjectsSortMode.None);
+
+            int trimmed = 0;
+            foreach (Light light in lights)
+            {
+                if (light == null || light.type != LightType.Point)
+                    continue;
+
+                if (light.shadows == LightShadows.None)
+                    continue;
+
+                light.shadows = LightShadows.None;
+                trimmed++;
+            }
+
+            if (trimmed > 0)
+                Debug.Log("MobileLightingFix: point-light shadows trimmed on " +
+                          trimmed + " light(s) (spot/directional shadows kept)");
+        }
     }
 
     /// <summary>
@@ -486,6 +549,11 @@ namespace PenroseMobile
             _nextScan = Time.unscaledTime + 2f;
 
             MobileRenderResolution.EnableOnAllCameras();
+
+            // Re-run the point-light shadow trim periodically so lights that
+            // appear later (anomaly object swaps, scene transitions) can
+            // never reintroduce cube shadow maps on a phone.
+            MobileLightingFix.TrimPointLightShadows();
         }
 
         public static int EnableOnAllCameras()
@@ -734,6 +802,91 @@ namespace PenroseMobile
 
             _errorStyle = new GUIStyle(_mainStyle);
             _errorStyle.normal.textColor = new Color(1f, 0.45f, 0.4f, 1f);
+        }
+    }
+
+    /// <summary>
+    /// Mobile-only safety net against the "endless fall" playtest bug.
+    /// The first-person controller integrates gravity in Update(), so a
+    /// single dropped frame can push the CharacterController through a
+    /// thin floor collider; without a kill plane the fall then continues
+    /// forever and the run has to be restarted by hand. This component
+    /// records the last position where the player stood on solid ground
+    /// and, after a sustained (2.5 s) free fall that has dropped more
+    /// than six metres below that position, teleports them back onto it
+    /// through FirstPersonController.TeleportTo (which zeroes every
+    /// velocity and re-initialises the camera). Real movement can never
+    /// trigger the rescue: a jump lasts ~0.6 s and walking down the
+    /// stairs keeps the controller grounded, so only a true void fall
+    /// qualifies.
+    /// </summary>
+    public class PlayerFallGuard : MonoBehaviour
+    {
+        private const float MaxAirSeconds = 2.5f;
+        private const float MaxFallDepth = 6f;
+        private const float RescanInterval = 1.5f;
+
+        private FirstPersonController _player;
+        private CharacterController _controller;
+        private Vector3 _lastGroundedPosition;
+        private bool _hasGroundedPosition;
+        private float _airTime;
+        private float _nextRescan;
+
+        private void Update()
+        {
+            if (!Application.isMobilePlatform)
+                return;
+
+            if (_player == null)
+            {
+                // Scene changed or player not spawned yet - rescan at a low
+                // frequency instead of every frame.
+                if (Time.unscaledTime < _nextRescan)
+                    return;
+                _nextRescan = Time.unscaledTime + RescanInterval;
+
+                _player = UnityEngine.Object.FindFirstObjectByType<FirstPersonController>();
+                _controller = _player != null
+                    ? _player.GetComponent<CharacterController>()
+                    : null;
+                _hasGroundedPosition = false;
+                _airTime = 0f;
+
+                if (_player == null)
+                    return;
+            }
+
+            if (_controller == null)
+            {
+                _controller = _player.GetComponent<CharacterController>();
+                if (_controller == null)
+                    return;
+            }
+
+            if (_controller.isGrounded)
+            {
+                _lastGroundedPosition = _player.transform.position;
+                _hasGroundedPosition = true;
+                _airTime = 0f;
+                return;
+            }
+
+            _airTime += Time.unscaledDeltaTime;
+
+            if (!_hasGroundedPosition || _airTime < MaxAirSeconds)
+                return;
+
+            Vector3 position = _player.transform.position;
+            if (position.y > _lastGroundedPosition.y - MaxFallDepth)
+                return;
+
+            // Sustained free fall far below the last solid ground = the
+            // void behind a floor. Put the player back where they stood.
+            _airTime = 0f;
+            _hasGroundedPosition = false;
+            _player.TeleportTo(_lastGroundedPosition);
+            MobileDebugOverlay.ReportException("FallGuard: rescued the player from the void");
         }
     }
 }
