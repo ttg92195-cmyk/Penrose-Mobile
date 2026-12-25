@@ -11,10 +11,11 @@ namespace Penrose
     /// Builds an installable Android APK with the project's existing
     /// Player Settings (IL2CPP, MinSdk 25, landscape only).
     ///
-    /// Before building, mobile texture limits are applied: 4K textures
-    /// are capped at 2K (color maps) / 1K (normal, masks, noise) for the
-    /// Android platform. This slashes GPU memory bandwidth, which is the
-    /// main FPS killer on phones, and shrinks the APK.
+    /// Textures are imported exactly as authored - no build-time size caps.
+    /// The caps that used to live here (4K -> 2K/1K) reduced material
+    /// sharpness below the original PC presentation and are removed; the
+    /// authored QualitySettings mipmap limit already controls texture
+    /// memory at runtime without permanently degrading the assets.
     ///
     /// Signing: no custom keystore is configured, so the APK is signed with
     /// Unity's debug keystore - fine for sideload testing. A release keystore
@@ -24,8 +25,6 @@ namespace Penrose
     {
         public static void BuildAndroidAPK()
         {
-            CapAndroidTextures();
-
             var enabledScenes = new System.Collections.Generic.List<string>();
             foreach (EditorBuildSettingsScene scene in EditorBuildSettings.scenes)
             {
@@ -69,68 +68,6 @@ namespace Penrose
                                $"({report.summary.totalErrors} errors). See log above.");
                 EditorApplication.Exit(2);
             }
-        }
-
-        /// <summary>
-        /// Caps Android texture sizes for every Texture2D import in the
-        /// project. 2048 for color/detail maps, 1024 for data maps (normal,
-        /// AO, metallic, roughness, masks, noise, displacement). The Android
-        /// platform override is used so desktop previews are untouched.
-        /// </summary>
-        private static void CapAndroidTextures()
-        {
-            const int colorCap = 2048;
-            const int maskCap = 1024;
-
-            string[] guids = AssetDatabase.FindAssets("t:Texture2D");
-            int changed = 0;
-
-            foreach (string guid in guids)
-            {
-                string path = AssetDatabase.GUIDToAssetPath(guid);
-                if (string.IsNullOrEmpty(path) || !path.StartsWith("Assets/"))
-                    continue;
-
-                TextureImporter importer = AssetImporter.GetAtPath(path) as TextureImporter;
-                if (importer == null)
-                    continue;
-
-                string name = Path.GetFileNameWithoutExtension(path).ToLowerInvariant();
-                bool isMask =
-                    name.Contains("_nor") || name.Contains("normal") ||
-                    name.Contains("_ao") || name.Contains("occlusion") ||
-                    name.Contains("metallic") || name.Contains("_metal") ||
-                    name.Contains("rough") || name.Contains("_m_g") ||
-                    name.Contains("mask") || name.Contains("noise") ||
-                    name.Contains("disp") || name.Contains("glitch") ||
-                    name.Contains("gradient");
-
-                int cap = isMask ? maskCap : colorCap;
-
-                // Skip imports that already respect the cap - avoids
-                // pointless reimports on cached builds.
-                TextureImporterPlatformSettings ps =
-                    importer.GetPlatformTextureSettings("Android");
-                if (ps.overridden && ps.maxTextureSize <= cap)
-                    continue;
-                if (!ps.overridden && importer.maxTextureSize <= cap)
-                    continue;
-
-                TextureImporterPlatformSettings androidSettings =
-                    new TextureImporterPlatformSettings();
-                androidSettings.name = "Android";
-                androidSettings.overridden = true;
-                androidSettings.maxTextureSize = cap;
-                androidSettings.format = TextureImporterFormat.Automatic;
-                androidSettings.textureCompression = TextureImporterCompression.Compressed;
-
-                importer.SetPlatformTextureSettings(androidSettings);
-                importer.SaveAndReimport();
-                changed++;
-            }
-
-            AssetDatabase.SaveAssets();
-            Debug.Log($"[PenroseBuild] Android texture caps applied to {changed} texture(s).");
         }
     }
 }
