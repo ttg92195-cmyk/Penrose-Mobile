@@ -177,6 +177,16 @@ namespace UnityStandardAssets.Characters.FirstPerson
                 PlayLandingSound();
             }
 
+            // Frame-rate guard: this controller integrates gravity directly
+            // in Update(), so an unclamped Time.deltaTime on a stalling
+            // device produces huge per-frame Move steps that can tunnel the
+            // CharacterController straight through thin floor colliders
+            // (the endless-fall bug). Clamping the integration step keeps
+            // every Move call small and sweepable; on a 60 FPS PC the clamp
+            // value (0.05 = 20 FPS) is never reached, so PC behaviour is
+            // unchanged.
+            float dt = Mathf.Min(Time.deltaTime, 0.05f);
+
             Vector3 desiredDirection =
                 transform.right * m_Input.x +
                 transform.forward * m_Input.y;
@@ -210,7 +220,7 @@ namespace UnityStandardAssets.Characters.FirstPerson
             m_HorizontalVelocity = Vector3.MoveTowards(
                 m_HorizontalVelocity,
                 targetVelocity,
-                rate * control * Time.deltaTime
+                rate * control * dt
             );
 
             if (grounded)
@@ -226,13 +236,18 @@ namespace UnityStandardAssets.Characters.FirstPerson
             }
             else
             {
-                m_VerticalVelocity.y -= m_Gravity * Time.deltaTime;
+                m_VerticalVelocity.y -= m_Gravity * dt;
             }
 
             m_JumpRequested = false;
 
+            // Terminal velocity: never integrate a fall speed so large that
+            // one Move call could skip past geometry in a single frame.
+            if (m_VerticalVelocity.y < -25f)
+                m_VerticalVelocity.y = -25f;
+
             Vector3 motion = m_HorizontalVelocity + m_VerticalVelocity;
-            m_Controller.Move(motion * Time.deltaTime);
+            m_Controller.Move(motion * dt);
 
             m_PreviouslyGrounded = m_Controller.isGrounded;
         }
