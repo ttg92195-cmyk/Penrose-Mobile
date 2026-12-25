@@ -32,11 +32,11 @@ public static class MobileSettings
     private const string KeySettingsVersion = Prefix + "settingsVersion";
 
     /// <summary>One-time migration bump. v3 = AUTO no longer overrides the
-    /// authored graphics pipeline (see the class summary); installs with
-    /// stored preferences re-run AUTO once so the authored defaults take
-    /// effect, and a render scale persisted by an older AUTO preset is
-    /// reset so rendering returns to the native resolution.</summary>
-    private const int CurrentSettingsVersion = 3;
+    /// authored graphics pipeline; installs with stored preferences re-run
+    /// AUTO once so the defaults take effect. v4 = AUTO now picks the
+    /// tier-based quality preset (Very Low / Medium / Ultra) instead of the
+    /// Android platform default, so every install re-runs AUTO once.</summary>
+    private const int CurrentSettingsVersion = 4;
 
     /// <summary>Raised after any setting changes (UI can refresh).</summary>
     public static event Action Changed;
@@ -65,6 +65,10 @@ public static class MobileSettings
 
     /// <summary>Device tier from the last auto detection (for UI display).</summary>
     public static DeviceTier DetectedTier { get; private set; } = DeviceTier.Medium;
+
+    /// <summary>Name of the quality preset the last AUTO apply selected
+    /// (for the toast / status overlay).</summary>
+    public static string TierPresetName { get; private set; } = "DEFAULT";
 
     [RuntimeInitializeOnLoadMethod(RuntimeInitializeLoadType.BeforeSceneLoad)]
     private static void LoadSavedValues()
@@ -194,21 +198,29 @@ public static class MobileSettings
     {
         DetectedTier = MobileDeviceTier.Detect();
 
-        // AUTHORED LOOK (Build #4 parity). AUTO never overrides the scene
-        // or the platform graphics pipeline: quality stays at the Android
-        // default authored in ProjectSettings (QualitySettings.asset),
-        // rendering stays at the native resolution, post-processing stays
-        // on and the frame cap matches the original PC target. The player
-        // can still pick every option manually in the Settings panel.
-        QualityLevel = -1;              // -1 = keep the platform default
+        // TIER PRESET (playtest round 2026-12-25). AUTO now maps the
+        // detected device tier onto the project's three authored quality
+        // presets instead of holding the Android platform default for
+        // everyone:
+        //   LOW          -> Very Low (shadows off, reduced mips, 0.75x render)
+        //   MEDIUM       -> Medium  (hard shadows 20 m, mips -1, native)
+        //   HIGH / ULTRA -> Ultra   (PC parity: soft shadows 150 m, AA 4x)
+        // The player can still pick every preset manually in Settings.
+        QualityLevel = TierPresetLevel(DetectedTier);
         TargetFps = 60;
         PostProcessingEnabled = true;
 
-        // First launch only: default to the native render resolution.
+        TierPresetName =
+            QualityLevel >= 0 && QualityLevel < QualitySettings.names.Length
+                ? QualitySettings.names[QualityLevel].ToUpperInvariant()
+                : "DEFAULT";
+
+        // First launch only: LOW-tier devices start at a reduced render
+        // resolution for headroom; every other tier renders native.
         // Later launches keep the player's own choice made in Settings.
         if (RenderScale <= 0.01f)
         {
-            RenderScale = 1f;
+            RenderScale = DetectedTier == DeviceTier.Low ? 0.75f : 1f;
             PlayerPrefs.SetFloat(KeyRenderScale, RenderScale);
         }
 
@@ -218,13 +230,47 @@ public static class MobileSettings
         PlayerPrefs.SetInt(KeyPostProcessing, PostProcessingEnabled ? 1 : 0);
         PlayerPrefs.Save();
 
-        Debug.Log("MobileSettings: AUTO (authored PC look) -> " +
-                  "quality platform-default, fps " + TargetFps +
+        Debug.Log("MobileSettings: AUTO (tier preset) -> quality '" +
+                  TierPresetName + "', fps " + TargetFps +
                   ", renderScale " + RenderScale +
                   " (tier " + MobileDeviceTier.TierName(DetectedTier) + ")");
 
         ApplyGlobal();
         ApplyToActiveScene();
+    }
+
+    // --------------------------------------------------
+    // TIER -> QUALITY PRESET MAPPING
+    // --------------------------------------------------
+
+    /// <summary>Maps the detected device tier to one of the project's
+    /// authored quality presets, matched by NAME so renamed or reordered
+    /// presets stay safe. Returns -1 (= keep the platform default) when no
+    /// matching preset exists.</summary>
+    private static int TierPresetLevel(DeviceTier tier)
+    {
+        string wanted;
+        switch (tier)
+        {
+            case DeviceTier.Low:
+                wanted = "Very Low";
+                break;
+            case DeviceTier.Ultra:
+                wanted = "Ultra";
+                break;
+            default:
+                wanted = "Medium";      // Medium and High tiers
+                break;
+        }
+
+        string[] names = QualitySettings.names;
+        for (int i = 0; i < names.Length; i++)
+        {
+            if (string.Equals(names[i], wanted, StringComparison.OrdinalIgnoreCase))
+                return i;
+        }
+
+        return -1;
     }
 
     // --------------------------------------------------
@@ -375,7 +421,8 @@ public static class MobileSettings
 
             var text = textGo.GetComponent<Text>();
             text.font = LoadUiFont();
-            text.text = "GRAPHICS: AUTO (" + MobileDeviceTier.TierName(DetectedTier) + ")";
+            text.text = "GRAPHICS: AUTO (" + MobileDeviceTier.TierName(DetectedTier) +
+                        " -> " + TierPresetName + ")";
             text.fontSize = 30;
             text.color = new Color(0.92f, 0.90f, 0.86f, 1f);
             text.alignment = TextAnchor.MiddleCenter;

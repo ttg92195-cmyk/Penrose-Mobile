@@ -557,8 +557,9 @@ public class HomeMenu : MonoBehaviour
 
         if (_qualityNote != null)
         {
-            _qualityNote.text = "AUTO = ORIGINAL GAME LOOK (" +
-                MobileDeviceTier.TierName(MobileSettings.DetectedTier) + ")";
+            _qualityNote.text = "AUTO = " +
+                MobileDeviceTier.TierName(MobileSettings.DetectedTier) +
+                " TIER -> " + MobileSettings.TierPresetName + " PRESET";
         }
 
         for (int i = 0; i < _fpsButtons.Count; i++)

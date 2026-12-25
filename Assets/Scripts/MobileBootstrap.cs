@@ -95,6 +95,7 @@ namespace PenroseMobile
                 root.AddComponent<MobilePlatformGuard>();
                 root.AddComponent<MobileActionButtons>();
                 root.AddComponent<PlayerFallGuard>();
+                root.AddComponent<MobileFlashlightCookie>();
 
                 SceneManager.sceneLoaded -= OnSceneLoaded;
                 SceneManager.sceneLoaded += OnSceneLoaded;
@@ -695,7 +696,10 @@ namespace PenroseMobile
             float width = Mathf.Min(Screen.width * 0.62f, fontSize * 34f);
 
             float x = Screen.width - width - 14f;
-            float y = 8f;
+            // Start below the camcorder HUD row (the relayout keeps the REC
+            // dot and the battery bar in the top corners), so the status
+            // text never covers them while it is visible.
+            float y = Mathf.Max(8f, Screen.height * 0.16f);
 
             for (int i = 0; i < _lines.Count; i++)
             {
@@ -742,6 +746,72 @@ namespace PenroseMobile
 
             _errorStyle = new GUIStyle(_mainStyle);
             _errorStyle.normal.textColor = new Color(1f, 0.45f, 0.4f, 1f);
+        }
+    }
+
+    /// <summary>
+    /// Guarantees the player's flashlight keeps the AUTHORED light cookie
+    /// (FlashlightCookie.tif - the soft ring falloff the PC original shines
+    /// through the torch). The cookie is already authored on the scene's
+    /// "Spotlight" light and on the Player prefab; this pass is a safety
+    /// net that re-checks it after scene loads on mobile: if the spotlight
+    /// ever lost its cookie (texture pipeline edge cases), it is restored
+    /// from the imported texture that now ships in Resources. No-op on PC
+    /// and whenever the cookie is intact.
+    /// </summary>
+    public class MobileFlashlightCookie : MonoBehaviour
+    {
+        private const string CookieResource = "FlashlightCookie";
+
+        private float _nextCheck;
+
+        private void Update()
+        {
+            if (!Application.isMobilePlatform)
+                return;
+
+            if (Time.unscaledTime < _nextCheck)
+                return;
+            _nextCheck = Time.unscaledTime + 2f;
+
+            EnsureInScene();
+        }
+
+        /// <summary>Re-arms the player's spotlight cookie when missing.
+        /// Runs every scene pass; cheap once the cookie is in place.</summary>
+        public static void EnsureInScene()
+        {
+            try
+            {
+                PlayerBehaviour player = UnityEngine.Object.FindFirstObjectByType<
+                    PlayerBehaviour>(FindObjectsInactive.Exclude);
+                if (player == null || player.Flashlight == null)
+                    return;
+
+                Transform spot = player.Flashlight.transform.Find("Spotlight");
+                if (spot == null)
+                    return;
+
+                Light spotlight = spot.GetComponent<Light>();
+                if (spotlight == null || spotlight.cookie != null)
+                    return;
+
+                Texture2D cookie = Resources.Load<Texture2D>(CookieResource);
+                if (cookie == null)
+                {
+                    Debug.LogWarning("MobileFlashlightCookie: cookie texture '" +
+                                     CookieResource + "' not found");
+                    return;
+                }
+
+                spotlight.cookie = cookie;
+                Debug.Log("MobileFlashlightCookie: restored the authored " +
+                          "flashlight cookie on the player spotlight");
+            }
+            catch (Exception e)
+            {
+                Debug.LogWarning("MobileFlashlightCookie: " + e.Message);
+            }
         }
     }
 

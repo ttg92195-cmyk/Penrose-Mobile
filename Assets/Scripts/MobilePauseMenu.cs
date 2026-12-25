@@ -511,8 +511,9 @@ public class MobilePauseMenu : MonoBehaviour
 
         if (_qualityNote != null)
         {
-            _qualityNote.text = "AUTO = ORIGINAL GAME LOOK (" +
-                MobileDeviceTier.TierName(MobileSettings.DetectedTier) + ")";
+            _qualityNote.text = "AUTO = " +
+                MobileDeviceTier.TierName(MobileSettings.DetectedTier) +
+                " TIER -> " + MobileSettings.TierPresetName + " PRESET";
         }
 
         int[] fpsChoices = { 30, 45, 60 };

@@ -10928,7 +10928,7 @@ MonoBehaviour:
   - {fileID: 1866826721}
   redMaterial: {fileID: 2100000, guid: f16d85dd368c71a4faeb5a0d9c298c0f, type: 2}
   whiteMaterial: {fileID: 2100000, guid: e06d713d867d29e45874d04ff695ea68, type: 2}
-  totalAnomaliesToCollect: 1
+  totalAnomaliesToCollect: 6
   anomaliesCollected: 0
   mainProgressBar: {fileID: 563181623}
   glitchEffect: {fileID: 114783152753885573}

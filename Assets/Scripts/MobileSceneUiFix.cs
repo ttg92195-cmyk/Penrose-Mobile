@@ -2,6 +2,7 @@ using System.Collections.Generic;
 using TMPro;
 using UnityEngine;
 using UnityEngine.UI;
+using UnityEngine.SceneManagement;
 
 /// <summary>
 /// Runtime fix-ups for scene-authored HUD/UI that does not fit modern phone
@@ -367,5 +368,310 @@ public class MobileSceneUiFix : MonoBehaviour
         _frameRect.anchoredPosition = new Vector2(
             (left - right) * 0.5f,
             (bottom - top) * 0.5f);
+    }
+}
+
+/// <summary>
+/// Mobile HUD relayout for the Game scene's camcorder overlay (playtest
+/// round 2026-12-25, fix #3).
+///
+/// The authored "CameraRenderer" HUD is one 1920x1080 sprite (REC dot top
+/// left, battery outline top right, corner brackets) letterboxed into a
+/// 16:9 band, plus the live "Battery System" slider child that sits on the
+/// baked battery icon. On a 16:9 PC screen the band overflows the screen,
+/// so REC and the battery hug the screen corners. On a 20:9 phone the band
+/// is scaled by the safe-area HEIGHT instead - the whole HUD shrinks, the
+/// REC dot and the green torch bar end up as a small floating line below
+/// the notch with large empty side margins, and the debug overlay covered
+/// them on top of that. That is the "misaligned top row" seen on phones.
+///
+/// This pass (mobile, gameplay scenes only) rebuilds that HUD from the
+/// SAME authored texture, sliced at runtime with Sprite.Create:
+/// - the four corner brackets anchor to the safe-area corners,
+/// - the REC cluster anchors top-left,
+/// - the battery outline anchors top-right, and
+/// - the live Battery System slider is re-parented onto that outline at
+///   the author's proportions, so the green torch bar sits in a fixed,
+///   readable spot on every aspect ratio.
+/// The baked sprite Image on the frame is disabled so nothing draws twice.
+/// Every element is raycast-transparent, so look/joystick touches pass
+/// through, and all sizes keep the original PC proportions relative to
+/// screen height.
+/// </summary>
+public class MobileHudRelayout : MonoBehaviour
+{
+    private const string HudTexturePath = "UI/Game Interface/camera_Recording";
+
+    /// <summary>Authored slider rect size from the Game scene.</summary>
+    private const float SliderAuthoredHeight = 27.31f;
+
+    /// <summary>Slice rects in the authored 1920x1080 texture (pixel
+    /// rectangles of the baked elements; Unity rect y runs from BOTTOM).</summary>
+    private static readonly Rect RecSlice = new Rect(60f, 960f, 260f, 82f);
+    private static readonly Rect BatterySlice = new Rect(1729f, 968f, 121f, 59f);
+    private static readonly Rect BracketTL = new Rect(127f, 757f, 183f, 197f);
+    private static readonly Rect BracketTR = new Rect(1597f, 762f, 197f, 192f);
+    private static readonly Rect BracketBL = new Rect(127f, 116f, 181f, 199f);
+    private static readonly Rect BracketBR = new Rect(1593f, 116f, 201f, 200f);
+
+    private static MobileHudRelayout _instance;
+
+    private GameObject _canvasGo;
+    private RectTransform _safeRoot;
+    private Sprite _recSprite, _batterySprite;
+    private Sprite _tlSprite, _trSprite, _blSprite, _brSprite;
+    private float _k = 1f;
+
+    [RuntimeInitializeOnLoadMethod(RuntimeInitializeLoadType.AfterSceneLoad)]
+    private static void Install()
+    {
+        ApplyToActiveScene();
+        SceneManager.sceneLoaded -= OnSceneLoaded;
+        SceneManager.sceneLoaded += OnSceneLoaded;
+    }
+
+    private static void OnSceneLoaded(Scene scene, LoadSceneMode mode)
+    {
+        ApplyToActiveScene();
+    }
+
+    private static void ApplyToActiveScene()
+    {
+        if (!Application.isMobilePlatform)
+            return;
+
+        string scene = SceneManager.GetActiveScene().name;
+        string lower = scene != null ? scene.ToLowerInvariant() : "";
+        bool gameplay = !string.IsNullOrEmpty(lower) &&
+                        lower.StartsWith("game") &&
+                        !lower.Contains("menu");
+
+        EnsureInstance();
+
+        _instance._canvasGo.SetActive(gameplay);
+        if (gameplay)
+            _instance.BindScene();
+    }
+
+    private static void EnsureInstance()
+    {
+        if (_instance != null)
+            return;
+
+        GameObject go = new GameObject(
+            "PenroseMobileHud", typeof(Canvas), typeof(CanvasScaler),
+            typeof(GraphicRaycaster));
+        Object.DontDestroyOnLoad(go);
+        go.layer = LayerMask.NameToLayer("UI");
+
+        Canvas canvas = go.GetComponent<Canvas>();
+        canvas.renderMode = RenderMode.ScreenSpaceOverlay;
+        canvas.sortingOrder = 85;   // above scene HUD, below buttons/pause
+
+        CanvasScaler scaler = go.GetComponent<CanvasScaler>();
+        scaler.uiScaleMode = CanvasScaler.ScaleMode.ScaleWithScreenSize;
+        scaler.referenceResolution = new Vector2(1920f, 1080f);
+        scaler.screenMatchMode = CanvasScaler.ScreenMatchMode.MatchWidthOrHeight;
+        scaler.matchWidthOrHeight = 0.5f;
+
+        GameObject safe = new GameObject(
+            "SafeRoot", typeof(RectTransform),
+            typeof(PenroseMobile.MobileSafeAreaFitter));
+        safe.transform.SetParent(go.transform, false);
+        RectTransform safeRect = (RectTransform)safe.transform;
+        safeRect.anchorMin = Vector2.zero;
+        safeRect.anchorMax = Vector2.one;
+        safeRect.offsetMin = Vector2.zero;
+        safeRect.offsetMax = Vector2.zero;
+
+        _instance = go.AddComponent<MobileHudRelayout>();
+        _instance._canvasGo = go;
+        _instance._safeRoot = safeRect;
+        _instance.BuildSprites();
+        _instance.BuildStaticElements();
+    }
+
+    private void BuildSprites()
+    {
+        Texture2D tex = Resources.Load<Texture2D>(HudTexturePath);
+        if (tex == null)
+        {
+            Debug.LogWarning("MobileHudRelayout: HUD texture '" +
+                             HudTexturePath + "' not found in Resources");
+            return;
+        }
+
+        _recSprite = MakeSlice(tex, RecSlice, new Vector2(0f, 1f));
+        _batterySprite = MakeSlice(tex, BatterySlice, new Vector2(0.5f, 0.5f));
+        _tlSprite = MakeSlice(tex, BracketTL, new Vector2(0f, 1f));
+        _trSprite = MakeSlice(tex, BracketTR, new Vector2(1f, 1f));
+        _blSprite = MakeSlice(tex, BracketBL, new Vector2(0f, 0f));
+        _brSprite = MakeSlice(tex, BracketBR, new Vector2(1f, 0f));
+    }
+
+    private static Sprite MakeSlice(Texture2D tex, Rect rect, Vector2 pivot)
+    {
+        return Sprite.Create(tex, rect, pivot, 100f, 0u,
+            SpriteMeshType.FullRect);
+    }
+
+    private void BuildStaticElements()
+    {
+        // Canvas units per authored sprite pixel. The CanvasScaler matches
+        // width and height 50/50, so the height scale factor is exactly the
+        // average of both ratios - the same math without waiting for the
+        // first canvas layout.
+        float scaleFactor = 0.5f *
+            (Screen.width / 1920f + Screen.height / 1080f);
+        if (scaleFactor > 0.001f)
+        {
+            float canvasHeightUnits = Screen.height / scaleFactor;
+            _k = canvasHeightUnits / 1080f;
+        }
+
+        // REC cluster: top-left corner, inside the brackets like on PC.
+        CreateSlice("REC", _recSprite,
+            new Vector2(0f, 1f), new Vector2(0f, 1f),
+            new Vector2(12f, -12f),
+            new Vector2(RecSlice.width * _k, RecSlice.height * _k));
+
+        // Corner brackets anchored to the safe-area corners (pivot at the
+        // outer corner of each L piece).
+        CreateSlice("BracketTL", _tlSprite,
+            new Vector2(0f, 1f), new Vector2(0f, 1f),
+            new Vector2(10f, -10f),
+            new Vector2(BracketTL.width * _k, BracketTL.height * _k));
+        CreateSlice("BracketTR", _trSprite,
+            new Vector2(1f, 1f), new Vector2(1f, 1f),
+            new Vector2(-10f, -10f),
+            new Vector2(BracketTR.width * _k, BracketTR.height * _k));
+        CreateSlice("BracketBL", _blSprite,
+            new Vector2(0f, 0f), new Vector2(0f, 0f),
+            new Vector2(10f, 10f),
+            new Vector2(BracketBL.width * _k, BracketBL.height * _k));
+        CreateSlice("BracketBR", _brSprite,
+            new Vector2(1f, 0f), new Vector2(1f, 0f),
+            new Vector2(-10f, 10f),
+            new Vector2(BracketBR.width * _k, BracketBR.height * _k));
+
+        // Battery outline: top-right corner.
+        float iconW = BatterySlice.width * _k;
+        float iconH = BatterySlice.height * _k;
+        Vector2 iconPos = new Vector2(-12f - iconW * 0.5f, -12f - iconH * 0.5f);
+        CreateSlice("BatteryIcon", _batterySprite,
+            new Vector2(1f, 1f), new Vector2(0.5f, 0.5f),
+            iconPos, new Vector2(iconW, iconH));
+    }
+
+    private RectTransform CreateSlice(
+        string name,
+        Sprite sprite,
+        Vector2 anchor,
+        Vector2 pivot,
+        Vector2 anchoredPos,
+        Vector2 size)
+    {
+        GameObject go = new GameObject(name, typeof(RectTransform), typeof(Image));
+        go.transform.SetParent(_safeRoot, false);
+        go.layer = LayerMask.NameToLayer("UI");
+
+        RectTransform rt = (RectTransform)go.transform;
+        rt.anchorMin = anchor;
+        rt.anchorMax = anchor;
+        rt.pivot = pivot;
+        rt.anchoredPosition = anchoredPos;
+        rt.sizeDelta = size;
+
+        Image image = go.GetComponent<Image>();
+        image.sprite = sprite;
+        image.raycastTarget = false;
+
+        return rt;
+    }
+
+    /// <summary>
+    /// Per gameplay scene: hide the baked viewfinder sprite and move the
+    /// live "Battery System" slider onto the rebuilt battery outline. The
+    /// slider object dies with its scene, so it is re-bound every load.
+    /// </summary>
+    private void BindScene()
+    {
+        // 1) Disable the baked HUD sprite (REC dot, battery icon and
+        //    brackets are rebuilt against the safe area instead).
+        RectTransform frame = FindHudFrameRect();
+        if (frame != null)
+        {
+            Image frameImage = frame.GetComponent<Image>();
+            if (frameImage != null && frameImage.enabled)
+            {
+                frameImage.enabled = false;
+                Debug.Log("MobileHudRelayout: baked viewfinder sprite hidden; " +
+                          "safe-area HUD active");
+            }
+        }
+
+        // 2) Re-parent the live battery slider onto the outline.
+        Slider slider = null;
+        Slider[] sliders = Object.FindObjectsByType<Slider>(
+            FindObjectsInactive.Include, FindObjectsSortMode.None);
+        foreach (Slider candidate in sliders)
+        {
+            if (candidate != null && candidate.name == "Battery System")
+            {
+                slider = candidate;
+                break;
+            }
+        }
+
+        if (slider == null)
+            return;
+
+        RectTransform rt = slider.transform as RectTransform;
+        if (rt == null)
+            return;
+
+        rt.SetParent(_safeRoot, false);
+        rt.anchorMin = new Vector2(1f, 1f);
+        rt.anchorMax = new Vector2(1f, 1f);
+        rt.pivot = new Vector2(0.5f, 0.5f);
+        rt.localRotation = Quaternion.identity;
+        rt.localScale = Vector3.one;
+
+        // Same proportions as the PC original: the slider fills ~81% of the
+        // battery outline height.
+        float iconH = BatterySlice.height * _k;
+        float iconW = BatterySlice.width * _k;
+        rt.localScale = Vector3.one * (iconH * 0.81f / SliderAuthoredHeight);
+        rt.anchoredPosition = new Vector2(-12f - iconW * 0.5f,
+            -12f - iconH * 0.5f);
+
+        // Display-only on mobile: never intercept touches.
+        Graphic[] graphics = slider.GetComponentsInChildren<Graphic>(true);
+        foreach (Graphic graphic in graphics)
+            graphic.raycastTarget = false;
+
+        Debug.Log("MobileHudRelayout: Battery System slider re-anchored to " +
+                  "the top-right HUD outline");
+    }
+
+    /// <summary>
+    /// Finds the "CameraRenderer" UI frame under a Canvas (same rule as
+    /// MobileSceneUiFix, which needs the distinction because the Game scene
+    /// also has a world object with that name).
+    /// </summary>
+    private static RectTransform FindHudFrameRect()
+    {
+        RectTransform[] all = Object.FindObjectsByType<RectTransform>(
+            FindObjectsInactive.Exclude, FindObjectsSortMode.None);
+        foreach (RectTransform rt in all)
+        {
+            if (rt != null && rt.name == "CameraRenderer" &&
+                rt.GetComponentInParent<Canvas>() != null)
+            {
+                return rt;
+            }
+        }
+
+        return null;
     }
 }

@@ -171,6 +171,11 @@ namespace PenroseMobile
                     typeof(RectTransform),
                     typeof(MobileSafeAreaFitter));
                 _safeRoot.transform.SetParent(_canvas.transform, false);
+                // Start hidden: the root only turns on inside gameplay
+                // scenes. (The old code left it visible on the menu, because
+                // the first RefreshVisibility call saw "hidden already" and
+                // never issued the SetActive(false).)
+                _safeRoot.SetActive(false);
                 RectTransform safeRect = (RectTransform)_safeRoot.transform;
                 safeRect.anchorMin = Vector2.zero;
                 safeRect.anchorMax = Vector2.one;
@@ -423,21 +428,26 @@ namespace PenroseMobile
         {
             bool visible = ShouldBeVisible();
             MobileBootstrap.ActionButtonsActive = visible;
-
-            if (visible == _visible)
-                return;
-
             _visible = visible;
 
-            if (!_visible)
+            if (_safeRoot == null)
+                return;
+
+            // Drive the active state from the computed visibility every
+            // time, not only on transitions: returning to the menu from a
+            // gameplay scene must hide the buttons even though the cached
+            // state already said "hidden".
+            if (_safeRoot.activeSelf == visible)
+                return;
+
+            if (!visible)
             {
                 // Never leave the absorb hold stuck while hidden.
                 StopAbsorb();
                 _glow = 0f;
             }
 
-            if (_safeRoot != null)
-                _safeRoot.SetActive(visible);
+            _safeRoot.SetActive(visible);
         }
 
         private void UpdateGlow()
