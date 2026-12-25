@@ -557,7 +557,7 @@ public class HomeMenu : MonoBehaviour
 
         if (_qualityNote != null)
         {
-            _qualityNote.text = "AUTO = BEST FOR THIS DEVICE (" +
+            _qualityNote.text = "AUTO = ORIGINAL GAME LOOK (" +
                 MobileDeviceTier.TierName(MobileSettings.DetectedTier) + ")";
         }
 
