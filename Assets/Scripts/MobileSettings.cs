@@ -10,12 +10,13 @@ using UnityEngine.Rendering.PostProcessing;
 /// post-processing. Values are saved with PlayerPrefs and are applied
 /// automatically at app start and on every scene load.
 ///
-/// On first launch (no saved preferences) the graphics bundle - quality
-/// level, post-processing and target FPS - is picked automatically from the
-/// device tier (MobileDeviceTier), so each phone gets a sensible default.
-/// Picking any specific quality/FPS/post-processing option in the Settings
-/// panel switches to manual mode; pressing AUTO goes back to device-based
-/// presets. Look sensitivity and volume are always manual.
+/// AUTO does NOT guess a per-device graphics bundle any more. It applies
+/// the AUTHORED defaults that produced the original PC horror look in
+/// Build #4: the Android default quality from QualitySettings.asset, the
+/// native render resolution, post-processing ON and a 60 FPS cap. Picking
+/// any specific quality/FPS/post-processing option in the Settings panel
+/// switches to manual mode; pressing AUTO goes back to the authored
+/// defaults. Look sensitivity and volume are always manual.
 /// </summary>
 public static class MobileSettings
 {
@@ -30,12 +31,12 @@ public static class MobileSettings
     private const string KeyRenderScale = Prefix + "renderScale";
     private const string KeySettingsVersion = Prefix + "settingsVersion";
 
-    /// <summary>One-time migration bump. v2 = AUTO quality mapping now
-    /// gives LOW-tier devices Medium instead of Very Low (Very Low
-    /// disables realtime shadow rendering and halves texture resolution,
-    /// which washed out the authored horror look). Installs with stored
-    /// preferences re-run AUTO once so the new bundle takes effect.</summary>
-    private const int CurrentSettingsVersion = 2;
+    /// <summary>One-time migration bump. v3 = AUTO no longer overrides the
+    /// authored graphics pipeline (see the class summary); installs with
+    /// stored preferences re-run AUTO once so the authored defaults take
+    /// effect, and a render scale persisted by an older AUTO preset is
+    /// reset so rendering returns to the native resolution.</summary>
+    private const int CurrentSettingsVersion = 3;
 
     /// <summary>Raised after any setting changes (UI can refresh).</summary>
     public static event Action Changed;
@@ -46,7 +47,8 @@ public static class MobileSettings
     public static int QualityLevel { get; private set; } = -1;   // -1 = platform default
     public static bool PostProcessingEnabled { get; private set; } = true;
 
-    /// <summary>True while the graphics bundle follows the device tier.</summary>
+    /// <summary>True while the graphics bundle follows the authored AUTO
+    /// defaults (not a manual player choice).</summary>
     public static bool IsAutoQuality { get; private set; } = true;
 
     /// <summary>Small FPS corner HUD (FPSCounter) - off by default so normal
@@ -58,7 +60,7 @@ public static class MobileSettings
     /// via ScalableBufferManager. Replaces the old Fixed-DPI 200 project
     /// setting that made every phone render at roughly half resolution
     /// (the "240p" blur reported by playtesters). Stored as 0 while unset;
-    /// the first AUTO quality apply then picks the device-tier default.</summary>
+    /// the first AUTO apply then selects the native resolution (1.0).</summary>
     public static float RenderScale { get; private set; } = 0f;
 
     /// <summary>Device tier from the last auto detection (for UI display).</summary>
@@ -80,12 +82,17 @@ public static class MobileSettings
             IsAutoQuality = PlayerPrefs.GetInt(KeyQualityMode, 0) == 0;
 
         // One-time settings migration (see CurrentSettingsVersion). Forces
-        // a single AUTO re-apply so the raised quality minimum reaches
-        // installs that already stored a graphics bundle. A choice the
-        // player makes in Settings afterwards still wins, as always.
+        // a single AUTO re-apply so the authored-look defaults reach
+        // installs that already stored an older graphics bundle. A choice
+        // the player makes in Settings afterwards still wins, as always.
         if (PlayerPrefs.GetInt(KeySettingsVersion, 0) < CurrentSettingsVersion)
         {
             IsAutoQuality = true;
+            // A render scale saved by an older AUTO preset was the AUTO
+            // choice, not the player's - drop it so the v3 AUTO re-pick
+            // below selects the native resolution again.
+            RenderScale = 0f;
+            PlayerPrefs.DeleteKey(KeyRenderScale);
             PlayerPrefs.SetInt(KeySettingsVersion, CurrentSettingsVersion);
             PlayerPrefs.Save();
         }
@@ -98,10 +105,9 @@ public static class MobileSettings
         {
             QualityLevel = PlayerPrefs.GetInt(KeyQuality, -1);
             TargetFps = PlayerPrefs.GetInt(KeyFps, 60);
-            // Post-processing is one of the heaviest full-screen costs on
-            // mobile GPUs; the saved player choice wins.
-            PostProcessingEnabled = PlayerPrefs.GetInt(
-                KeyPostProcessing, Application.isMobilePlatform ? 0 : 1) == 1;
+            // The saved player choice wins; the default is ON so manual
+            // installs without a stored key keep the authored look too.
+            PostProcessingEnabled = PlayerPrefs.GetInt(KeyPostProcessing, 1) == 1;
 
             ApplyGlobal();
 
@@ -166,10 +172,11 @@ public static class MobileSettings
     }
 
     // --------------------------------------------------
-    // AUTO DEVICE TIER PRESET
+    // AUTO GRAPHICS PRESET (AUTHORED DEFAULTS)
     // --------------------------------------------------
 
-    /// <summary>Switches the graphics bundle back to device-based AUTO.</summary>
+    /// <summary>Switches the graphics bundle back to the authored AUTO
+    /// defaults (original PC look).</summary>
     public static void SetAutoQuality()
     {
         IsAutoQuality = true;
@@ -178,22 +185,30 @@ public static class MobileSettings
     }
 
     /// <summary>
-    /// Detects the device tier and applies its recommended quality level,
-    /// post-processing and target FPS as one bundle, then persists it.
+    /// Applies the AUTHORED default graphics bundle (platform default
+    /// quality, native render resolution, post-processing on, 60 FPS cap)
+    /// and persists it. Runs on first launch, after a settings-version
+    /// migration, and whenever the player presses AUTO in Settings.
     /// </summary>
     private static void ApplyAutoQuality()
     {
         DetectedTier = MobileDeviceTier.Detect();
-        QualityLevel = MobileDeviceTier.QualityLevelFor(DetectedTier);
-        TargetFps = MobileDeviceTier.TargetFpsFor(DetectedTier);
-        PostProcessingEnabled = MobileDeviceTier.PostProcessingFor(DetectedTier);
 
-        // First launch only: pick the render resolution from the device tier
-        // (weak phone -> 50%, mid -> 75%, strong -> native). Later launches
-        // keep the player's own choice made in Settings.
+        // AUTHORED LOOK (Build #4 parity). AUTO never overrides the scene
+        // or the platform graphics pipeline: quality stays at the Android
+        // default authored in ProjectSettings (QualitySettings.asset),
+        // rendering stays at the native resolution, post-processing stays
+        // on and the frame cap matches the original PC target. The player
+        // can still pick every option manually in the Settings panel.
+        QualityLevel = -1;              // -1 = keep the platform default
+        TargetFps = 60;
+        PostProcessingEnabled = true;
+
+        // First launch only: default to the native render resolution.
+        // Later launches keep the player's own choice made in Settings.
         if (RenderScale <= 0.01f)
         {
-            RenderScale = MobileDeviceTier.RenderScaleFor(DetectedTier);
+            RenderScale = 1f;
             PlayerPrefs.SetFloat(KeyRenderScale, RenderScale);
         }
 
@@ -203,12 +218,13 @@ public static class MobileSettings
         PlayerPrefs.SetInt(KeyPostProcessing, PostProcessingEnabled ? 1 : 0);
         PlayerPrefs.Save();
 
-        Debug.Log($"MobileSettings: AUTO quality for tier " +
-                  $"{MobileDeviceTier.TierName(DetectedTier)} -> " +
-                  $"quality {QualityLevel}, fps {TargetFps}, " +
-                  $"postProcessing {PostProcessingEnabled}");
+        Debug.Log("MobileSettings: AUTO (authored PC look) -> " +
+                  "quality platform-default, fps " + TargetFps +
+                  ", renderScale " + RenderScale +
+                  " (tier " + MobileDeviceTier.TierName(DetectedTier) + ")");
 
         ApplyGlobal();
+        ApplyToActiveScene();
     }
 
     // --------------------------------------------------
