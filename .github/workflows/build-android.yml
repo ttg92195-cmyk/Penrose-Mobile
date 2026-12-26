@@ -97,18 +97,23 @@ jobs:
           // CI IPs with HTTP 429. Google's mirror of Maven Central is reliable
           // from GitHub runners; Gradle falls through to the original repos
           // for anything the mirror does not have.
+          //
+          // NOTE (Build #22): the Aliyun public mirror was removed. Gradle
+          // treats HTTP 5xx from a repository as a hard resolution failure
+          // instead of falling through to the next repository, and Aliyun
+          // intermittently returns 502 to GitHub runner IPs. A transient
+          // 502 killed the whole build. google() + mavenCentral() from the
+          // Unity template plus Google's Maven Central mirror cover every
+          // artifact we need (AGP 9.0.0 included).
           def centralMirror = 'https://maven-central.storage-download.googleapis.com/maven2'
-          def aliyunPublic = 'https://maven.aliyun.com/repository/public'
           allprojects {
               buildscript {
                   repositories {
                       maven { url centralMirror }
-                      maven { url aliyunPublic }
                   }
               }
               repositories {
                   maven { url centralMirror }
-                  maven { url aliyunPublic }
               }
           }
           GRADLE_INIT
